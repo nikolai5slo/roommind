@@ -60,6 +60,7 @@ from ..utils.device_utils import (
     IDLE_ACTION_LOW,
     IDLE_ACTION_OFF,
     IDLE_ACTION_SETBACK,
+    IDLE_ACTION_TARGET_MINUS_2,
     ValveEntities,
     get_ac_eids,
     get_all_entity_ids,
@@ -726,6 +727,7 @@ async def async_idle_device(
     area_id: str = "unknown",
     targets: TargetTemps | None = None,
     force_off: bool = False,
+    allow_idle_heating: bool = False,
     use_setpoint_offset: bool = True,
     release_setback: frozenset[str] = frozenset(),
     head_offset: float = 0.0,
@@ -769,6 +771,16 @@ async def async_idle_device(
     fallback_temp: float | None = None
     if targets is not None and targets.heat is not None:
         fallback_temp = celsius_to_ha_temp(hass, targets.heat - DEFAULT_IDLE_SETBACK_OFFSET)
+
+    if idle_action == IDLE_ACTION_TARGET_MINUS_2:
+        if allow_idle_heating and fallback_temp is not None and "heat" not in release_setback:
+            state = hass.states.get(entity_id)
+            if state is not None and state.state == "heat":
+                setpoint = _snap_to_step(fallback_temp, _resolve_step(hass, state.attributes))
+                await _send_idle_setpoint(hass, entity_id, state, setpoint, area_id=area_id)
+                return False
+        # No usable heating target, or heating isn't allowed: use ordinary off behavior.
+        idle_action = IDLE_ACTION_OFF
 
     # --- LOW branch ---
     # Some TRVs (e.g. battery Zigbee valves) enter deep-sleep hibernation after
@@ -2389,6 +2401,7 @@ class MPCController:
         compressor_conflicting_modes: dict[str, frozenset[str]] | None = None,
         compressor_group_modes: dict[str, str] | None = None,
         force_off: bool = False,
+        window_paused: bool = False,
     ) -> None:
         """Apply the determined mode with proportional valve control.
 
@@ -2896,6 +2909,12 @@ class MPCController:
                     use_setpoint_offset=self.has_external_sensor,
                     head_offset=self._head_offset(eid, "idle"),
                     force_off=force_off,
+                    allow_idle_heating=(
+                        can_heat
+                        and not window_paused
+                        and eid not in _forced_off
+                        and (not self.has_external_sensor or current_temp is not None)
+                    ),
                     release_setback=self._release_setback_for(eid, sitting_out),
                 ):
                     self.setback_eids.append(eid)

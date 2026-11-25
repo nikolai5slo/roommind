@@ -173,6 +173,7 @@
   "devices.idle_action_setback": "Reducida",
   "devices.setback_auto_off": "Apagar tras una hora sin demanda",
   "devices.idle_action_low": "Consigna baja",
+  "devices.idle_action_target_minus_2": "Objetivo − {delta}",
   "devices.idle_fan_mode": "Velocidad del ventilador",
   "devices.idle_fan_mode_keep": "Mantener velocidad actual",
   "devices.setpoint_mode": "Modo de consigna",

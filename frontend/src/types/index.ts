@@ -131,7 +131,7 @@ export interface DeviceConfig {
   type: DeviceType;
   role: DeviceRole;
   heating_system_type?: string;
-  idle_action?: "off" | "fan_only" | "setback" | "low"; // default "off"
+  idle_action?: "off" | "fan_only" | "setback" | "low" | "target_minus_2"; // default "off"
   idle_fan_mode?: string; // default "low"
   setback_auto_off?: boolean; // setback ends in off after an hour without demand, default off (#255)
   setpoint_mode?: "proportional" | "direct" | "dynamic_offset"; // default "proportional"

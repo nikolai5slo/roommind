@@ -173,6 +173,7 @@
   "devices.idle_action_setback": "Décalage",
   "devices.setback_auto_off": "Éteindre après une heure sans besoin",
   "devices.idle_action_low": "Consigne basse",
+  "devices.idle_action_target_minus_2": "Cible − {delta}",
   "devices.idle_fan_mode": "Vitesse du ventilateur",
   "devices.idle_fan_mode_keep": "Garder la vitesse actuelle",
   "devices.setpoint_mode": "Mode de consigne",

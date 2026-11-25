@@ -26,6 +26,7 @@ IDLE_ACTION_FAN_ONLY = "fan_only"
 DEFAULT_IDLE_FAN_MODE = "low"
 IDLE_ACTION_SETBACK = "setback"
 IDLE_ACTION_LOW = "low"
+IDLE_ACTION_TARGET_MINUS_2 = "target_minus_2"
 DEFAULT_IDLE_SETBACK_OFFSET = 2.0
 
 # What the second valve entity of a TRV with direct valve control means (#482): a closing

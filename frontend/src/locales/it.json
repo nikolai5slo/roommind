@@ -173,6 +173,7 @@
   "devices.idle_action_setback": "Riduzione",
   "devices.setback_auto_off": "Spegni dopo un'ora senza richiesta",
   "devices.idle_action_low": "Setpoint minimo",
+  "devices.idle_action_target_minus_2": "Obiettivo − {delta}",
   "devices.idle_fan_mode": "Velocità ventola",
   "devices.idle_fan_mode_keep": "Mantieni la velocità attuale",
   "devices.setpoint_mode": "Modalità setpoint",

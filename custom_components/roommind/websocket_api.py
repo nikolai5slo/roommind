@@ -67,6 +67,7 @@ from .utils.device_utils import (
     DEFAULT_COIL_DRY_FAN_MODE,
     DEFAULT_COIL_DRY_MIN_COOLING_MINUTES,
     DEFAULT_COIL_DRY_MINUTES,
+    IDLE_ACTION_TARGET_MINUS_2,
     SETPOINT_MODE_DYNAMIC_OFFSET,
     SETPOINT_OFFSET_MAX,
     SETPOINT_OFFSET_MIN,
@@ -82,12 +83,12 @@ _LOGGER = logging.getLogger(__name__)
 def _validate_device_idle_action(device: dict) -> dict:
     """Enforce type-specific idle_action constraints.
 
-    idle_action="low" lowers the setpoint to min_temp while keeping the
-    device in its active hvac_mode. For ACs this would cool continuously
-    toward the minimum, which is never the intent. Restrict "low" to TRVs.
+    The two low-setpoint actions keep a heating device in its active mode.
+    They are not suitable for ACs.
     """
-    if device.get("type") == "ac" and device.get("idle_action") == "low":
-        raise vol.Invalid("idle_action='low' is only supported for TRVs (type='trv')")
+    action = device.get("idle_action")
+    if device.get("type") != "trv" and action in ("low", IDLE_ACTION_TARGET_MINUS_2):
+        raise vol.Invalid(f"idle_action='{action}' is only supported for TRVs (type='trv')")
     return device
 
 
@@ -554,7 +555,9 @@ async def websocket_list_rooms(
                     vol.Required("type"): vol.In(["trv", "ac"]),
                     vol.Optional("role", default="auto"): vol.In(["primary", "secondary", "auto"]),
                     vol.Optional("heating_system_type", default=""): vol.In(["", "radiator", "underfloor"]),
-                    vol.Optional("idle_action", default="off"): vol.In(["off", "fan_only", "setback", "low"]),
+                    vol.Optional("idle_action", default="off"): vol.In(
+                        ["off", "fan_only", "setback", "low", IDLE_ACTION_TARGET_MINUS_2]
+                    ),
                     vol.Optional("idle_fan_mode", default="low"): str,
                     # No default: devices without it keep their stored form (#255)
                     vol.Optional("setback_auto_off"): bool,

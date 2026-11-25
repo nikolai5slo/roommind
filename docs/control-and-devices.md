@@ -113,7 +113,7 @@ Example: the room target is 24°C. While cooling, the device thinks the room is 
 
 A TRV that measures on its body, next to the radiator, can read several degrees above the room once the radiator is hot and close on its own before the room is warm. A larger positive offset keeps its valve open, so the room sensor decides when to stop.
 
-On an AC with the `Setback` idle action the idle setpoint is the target + offset - 2 °C while heating (target + offset + 2 °C while cooling), so a large offset keeps the AC working while idle: offset +10 and target 21 °C give 29 °C. With large offsets use `Turn off` as the idle action. TRVs only offer `Turn off` and `Low setpoint`, which do not use the offset.
+On an AC with the `Setback` idle action the idle setpoint is the target + offset - 2 °C while heating (target + offset + 2 °C while cooling), so a large offset keeps the AC working while idle: offset +10 and target 21 °C give 29 °C. With large offsets use `Turn off` as the idle action. TRV idle actions do not use the offset.
 
 The offset is applied before the device limits (`min_temp`/`max_temp`) and the step rounding, and it is kept for the `Setback` idle action. It has no effect in `Proportional` mode. The field is only offered in rooms with an external room sensor, because Managed rooms have no reference to correct against; an old value stays ignored there. On Fahrenheit systems the field is shown in °F.
 
@@ -224,6 +224,10 @@ Some integrations show `off` as soon as the command is sent, whether or not the 
 RoomMind keeps the TRV in its current heating mode but lowers the setpoint to the device's minimum temperature.
 
 Useful for battery-powered Zigbee TRVs that enter deep sleep when set to `off` and then stop reacting to commands. `Low` keeps the valve responsive while effectively stopping heating.
+
+### Target − 2 °C
+
+During normal idle, RoomMind keeps a TRV already in heat mode at the room's current heating target minus 2 °C (3.6 °F), rounded and limited to what the TRV supports. For example, a 21 °C room target sends 19 °C even if the TRV's minimum is 5 °C. Fixed and dynamic offsets are not added. The TRV may still heat at the lower target. Window pause, explicit shutoff, and heating restrictions take precedence.
 
 ## Evaporator Drying
 
