@@ -727,7 +727,6 @@ async def async_idle_device(
     area_id: str = "unknown",
     targets: TargetTemps | None = None,
     force_off: bool = False,
-    allow_idle_heating: bool = False,
     use_setpoint_offset: bool = True,
     release_setback: frozenset[str] = frozenset(),
     head_offset: float = 0.0,
@@ -738,6 +737,7 @@ async def async_idle_device(
     "fan_only" -> hvac_mode=fan_only + set_fan_mode(idle_fan_mode)
     "setback"  -> keep current hvac_mode, shift target by offset
     "low"      -> lower setpoint to device min_temp, never send set_hvac_mode(off)
+    "target_minus_2" -> normal room idle only (handled by the controller); off here
     Falls back to off when the configured action is not applicable.
     Returns True when the device is held at its setback target (#509).
 
@@ -771,16 +771,6 @@ async def async_idle_device(
     fallback_temp: float | None = None
     if targets is not None and targets.heat is not None:
         fallback_temp = celsius_to_ha_temp(hass, targets.heat - DEFAULT_IDLE_SETBACK_OFFSET)
-
-    if idle_action == IDLE_ACTION_TARGET_MINUS_2:
-        if allow_idle_heating and fallback_temp is not None and "heat" not in release_setback:
-            state = hass.states.get(entity_id)
-            if state is not None and state.state == "heat":
-                setpoint = _snap_to_step(fallback_temp, _resolve_step(hass, state.attributes))
-                await _send_idle_setpoint(hass, entity_id, state, setpoint, area_id=area_id)
-                return False
-        # No usable heating target, or heating isn't allowed: use ordinary off behavior.
-        idle_action = IDLE_ACTION_OFF
 
     # --- LOW branch ---
     # Some TRVs (e.g. battery Zigbee valves) enter deep-sleep hibernation after
@@ -1653,6 +1643,7 @@ class MPCController:
         self._planned = False
         # Devices the idle branch of async_apply holds at their setback target (#509)
         self.setback_eids: list[str] = []
+        self.idle_heating_eids: set[str] = set()
         # Per device, the hvac modes its uniform-mode compressor group rules out (#533, set by async_apply)
         self._conflicting_modes: dict[str, frozenset[str]] = {}
 
@@ -2436,6 +2427,7 @@ class MPCController:
         self._conflicting_modes = compressor_conflicting_modes or {}
         _group_modes = compressor_group_modes or {}
         self.setback_eids = []
+        self.idle_heating_eids.clear()
         for eid in self.thermostats + self.acs:
             if eid not in _forced_on:
                 _overshoot_sent.discard(eid)
@@ -2900,6 +2892,16 @@ class MPCController:
                     if not await self._async_hold_valve(eid, targets):
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
+                if (
+                    can_heat
+                    and not force_off
+                    and not window_paused
+                    and eid not in _forced_off
+                    and (not self.has_external_sensor or current_temp is not None)
+                    and await self._async_idle_heat_setback(eid, targets.heat)
+                ):
+                    await self._async_release_valve(eid)
+                    continue
                 if await async_idle_device(
                     self.hass,
                     eid,
@@ -2909,16 +2911,30 @@ class MPCController:
                     use_setpoint_offset=self.has_external_sensor,
                     head_offset=self._head_offset(eid, "idle"),
                     force_off=force_off,
-                    allow_idle_heating=(
-                        can_heat
-                        and not window_paused
-                        and eid not in _forced_off
-                        and (not self.has_external_sensor or current_temp is not None)
-                    ),
                     release_setback=self._release_setback_for(eid, sitting_out),
                 ):
                     self.setback_eids.append(eid)
                 await self._async_release_valve(eid)
+
+    async def _async_idle_heat_setback(self, eid: str, heat_target: float | None) -> bool:
+        """Keep an already-heating TRV at a reduced room target during normal idle."""
+        if (
+            heat_target is None
+            or eid not in self.thermostats
+            or get_idle_action(self._devices, eid)[0] != IDLE_ACTION_TARGET_MINUS_2
+            or "heat" in self._group_conflicts(eid)
+        ):
+            return False
+        state = self.hass.states.get(eid)
+        if state is None or state.state != "heat":
+            return False
+        self.idle_heating_eids.add(eid)
+        await self._call(
+            "set_temperature",
+            {"entity_id": eid, "temperature": celsius_to_ha_temp(self.hass, heat_target - DEFAULT_IDLE_SETBACK_OFFSET)},
+            temp_intent="heat",
+        )
+        return True
 
     def setback_display(self) -> dict[str, Any] | None:
         """Devices held at their setback target, and the earliest time they switch off (#509).

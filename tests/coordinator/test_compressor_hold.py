@@ -78,6 +78,53 @@ async def _setup(hass, mock_config_entry, room=AC_ROOM, groups=(GROUP,)):
     return _create_coordinator(hass, mock_config_entry)
 
 
+IDLE_TRV_ROOM = {
+    **AC_ROOM,
+    "thermostats": [AC],
+    "acs": [],
+    "devices": [{"entity_id": AC, "type": "trv", "idle_action": "target_minus_2"}],
+}
+
+
+@pytest.mark.asyncio
+async def test_target_minus_two_does_not_keep_heat_during_group_min_off(hass, mock_config_entry):
+    coordinator = await _setup(hass, mock_config_entry, room=IDLE_TRV_ROOM)
+    coordinator._compressor_manager.load_groups([GROUP])
+    coordinator._compressor_manager.update_member(AC, True)
+    coordinator._compressor_manager.update_member(AC, False)
+    _wire_states(hass, {"state": _ac_state("heat", 21.0)}, temp="18.0")
+
+    room = (await coordinator._async_update_data())["rooms"][AREA]
+
+    assert room["commanded_mode"] == MODE_IDLE
+    assert room["compressor_protection_reason"] == "min_off"
+    assert [c.args[2]["hvac_mode"] for c in _calls(hass, "set_hvac_mode")] == ["off"]
+    assert 19.0 not in [c.args[2]["temperature"] for c in _calls(hass, "set_temperature")]
+
+
+@pytest.mark.parametrize("action", ["idle", "heating", None])
+@pytest.mark.asyncio
+async def test_target_minus_two_only_trains_confirmed_idle(hass, mock_config_entry, action):
+    coordinator = await _setup(hass, mock_config_entry, room=IDLE_TRV_ROOM, groups=())
+    coordinator.outdoor_temp_effective = 5.0
+    coordinator._ekf_training.process = MagicMock()
+    coordinator._ekf_training.clear = MagicMock()
+    trv = _ac_state("heat", 21.0)
+    if action is not None:
+        trv.attributes["hvac_action"] = action
+    _wire_states(hass, {"state": trv}, temp="22.0")
+
+    room = (await coordinator._async_update_data())["rooms"][AREA]
+
+    assert room["commanded_mode"] == MODE_IDLE
+    assert [c.args[2]["temperature"] for c in _calls(hass, "set_temperature")] == [19.0]
+    if action == "idle":
+        assert coordinator._ekf_training.process.call_args.kwargs["ekf_mode"] == MODE_IDLE
+    else:
+        coordinator._ekf_training.process.assert_not_called()
+        coordinator._ekf_training.clear.assert_called_once_with(AREA, resync=True)
+
+
 class TestHoldKeepsSetpoint:
     @pytest.mark.asyncio
     async def test_idle_during_min_run_sends_no_setpoint(self, hass, mock_config_entry):

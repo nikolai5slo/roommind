@@ -1565,10 +1565,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                     if self._compressor_manager.check_must_stay_active(eid):
                         compressor_forced_on.add(eid)
 
-            # Exposed for the UI (#compressor-protection-visibility). Must be
-            # captured here, before the "fully blocked" branch below clears
-            # compressor_forced_off — otherwise a room idled entirely by the
-            # shared-compressor guard would silently look like a normal idle.
+            # Exposed for the UI even if the shared-compressor guard idles the whole room.
             protection_left = 0.0
             if compressor_forced_off:
                 compressor_protection_reason = "min_off"
@@ -1590,7 +1587,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if compressor_forced_off and _mode_relevant_eids and compressor_forced_off >= _mode_relevant_eids:
                 mode = MODE_IDLE
                 power_fraction = 0.0
-                compressor_forced_off.clear()
+                # Keep the block list: this is not normal idle and a setback must not reopen a TRV.
             else:
                 group_wanted_mode = None
             if uniform_held and (group_wanted_mode is not None or protection_left <= 0):
@@ -1882,6 +1879,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             supply_withheld=supply_withheld,
             ac_drying=ac_dry.active or (ac_dry.settling and mode == MODE_IDLE),
             compressor_held=compressor_forced_on,
+            idle_heating_eids=controller.idle_heating_eids,
         )
 
         for eid in all_device_eids:
@@ -2026,6 +2024,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         supply_withheld: bool = False,
         ac_drying: bool = False,
         compressor_held: set[str] | None = None,
+        idle_heating_eids: set[str] | None = None,
     ) -> tuple[str, float]:
         """Observe device state, train EKF, compute display mode.
 
@@ -2147,6 +2146,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             if obs_mode in (MODE_HEATING, MODE_COOLING):
                 hold_running = obs_mode
 
+        # A TRV at Target − 2 can still heat. Only learn idle if every such TRV
+        # confirms it (the aggregate observer can ignore an unavailable device).
+        idle_heat_unconfirmed = (
+            climate_active
+            and has_external_sensor
+            and ekf_mode == MODE_IDLE
+            and any(self._observe_device_action(room, (eid,))[0] != MODE_IDLE for eid in idle_heating_eids or ())
+        )
+
         # Update thermal model with observation (EKF online learning).
         # The filter must NOT train with a degenerate outdoor fallback (e.g.
         # using room temp when the sensor is unavailable): F[0][1] collapses
@@ -2162,6 +2170,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             and not coil_dry_skip_training
             and not ac_drying
             and hold_running is None
+            and not idle_heat_unconfirmed
             and current_temp_raw is not None
             and self.outdoor_temp_effective is not None
         ):
@@ -2196,7 +2205,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             # alpha up 5x (sim ac-dry-humid-summer), so the model resyncs after it. Idle steps of
             # the first 30 min after it are left out too: the air warming back to the walls went
             # into beta_s (3.1 vs 1.2) and, as rebound charge, into beta_c (ratio 4.7, sim ac-dry-cooling-day)
-            device_pause = hold_running is not None or coil_dry_skip_training
+            device_pause = (hold_running is not None or coil_dry_skip_training) and not idle_heat_unconfirmed
             observed = learning_active and current_temp_raw is not None and self.outdoor_temp_effective is not None
             self._ekf_training.clear(area_id, resync=not (device_pause and observed))
         # Same mode the EKF learns from, so the charge matches its labels.
