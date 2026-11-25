@@ -57,7 +57,9 @@ function typePatch(type: DeviceType, device: DeviceConfig): Partial<DeviceConfig
       type,
       ...NO_VALVE,
       ...(device.setpoint_mode === "dynamic_offset" ? { setpoint_mode: "direct" as const } : {}),
-      ...(device.idle_action === "low" ? { idle_action: "off" as const } : {}),
+      ...(device.idle_action === "low" || device.idle_action === "target_minus_2"
+        ? { idle_action: "off" as const }
+        : {}),
     };
   return {
     type,
@@ -286,6 +288,12 @@ export class RsDeviceSettings extends LitElement {
     </div>`;
   }
 
+  private _targetMinusIdleLabel(): string {
+    return localize("devices.idle_action_target_minus_2", this.hass.language, {
+      delta: `${formatNumber(toDisplayDelta(IDLE_SETBACK_OFFSET_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+    });
+  }
+
   private _renderIdleGroup() {
     const l = this.hass.language;
     const device = this.device;
@@ -297,10 +305,13 @@ export class RsDeviceSettings extends LitElement {
     const idle: IdleAction = device.idle_action ?? "off";
     const option = (value: IdleAction) => ({
       value,
-      label: localize(`devices.idle_action_${value}`, l),
+      label:
+        value === "target_minus_2"
+          ? this._targetMinusIdleLabel()
+          : localize(`devices.idle_action_${value}`, l),
     });
     const options = isTrv
-      ? [option("off"), option("low"), option("setback")]
+      ? [option("off"), option("low"), option("setback"), option("target_minus_2")]
       : [
           option("off"),
           ...(hvacModes.includes("fan_only") ? [option("fan_only")] : []),

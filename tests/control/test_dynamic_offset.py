@@ -110,3 +110,43 @@ def test_tracker_converts_units_rejects_nonfinite_and_bounds_offset():
     assert tracker.estimate(hass, TRV, SENSOR, 0.0) == TRVOffset(0.0, fallback=True)
     states[TRV] = _device(40.0)
     assert tracker.estimate(hass, TRV, SENSOR, 0.0) == TRVOffset(10.0)
+
+
+@pytest.mark.parametrize(
+    ("heat_target", "apply_kwargs", "expected"),
+    [
+        (21.0, {}, 19.0),
+        (21.2, {}, 19.0),
+        (6.0, {}, 5.0),
+        (21.0, {"force_off": True}, None),
+        (21.0, {"window_paused": True}, None),
+        (21.0, {"compressor_forced_off": {TRV}}, None),
+        (21.0, {"current_temp": None}, None),
+        (None, {}, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_target_minus_two_idle_action(heat_target, apply_kwargs, expected):
+    from custom_components.roommind.control.mpc_controller import clear_command_cache
+
+    clear_command_cache()
+    hass = build_hass()
+    hass.states.get = {TRV: _device(23.0, temperature=22.0)}.get
+    room = make_room(thermostats=[TRV], climate_mode="heat_only")
+    room["devices"][0].update(setpoint_mode="dynamic_offset", setpoint_offset=3.0, idle_action="target_minus_2")
+    controller = MPCController(hass, room, model_manager=RoomModelManager())
+
+    await controller.async_apply(
+        MODE_IDLE, TargetTemps(heat=heat_target, cool=None), **{"current_temp": 21.0, **apply_kwargs}
+    )
+
+    turned_off = any(
+        c.args[1] == "set_hvac_mode" and c.args[2].get("hvac_mode") == "off"
+        for c in hass.services.async_call.call_args_list
+    )
+    if expected is None:
+        assert turned_off
+        assert 19.0 not in _sent(hass)
+    else:
+        assert not turned_off
+        assert _sent(hass) == [expected]
