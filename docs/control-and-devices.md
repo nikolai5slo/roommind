@@ -115,7 +115,7 @@ Example: the room target is 24°C. While cooling, the device thinks the room is 
 
 A TRV that measures on its body, next to the radiator, can read several degrees above the room once the radiator is hot and close on its own before the room is warm. A larger positive offset keeps its valve open, so the room sensor decides when to stop.
 
-On an AC with the `Setback` idle action the idle setpoint is the target + offset - 2 °C while heating (target + offset + 2 °C while cooling), so a large offset keeps the AC working while idle: offset +10 and target 21 °C give 29 °C. With large offsets use `Turn off` as the idle action. The same applies to a TRV in `Setback`; `Turn off` and `Low setpoint` do not use the offset.
+On an AC with the `Setback` idle action the idle setpoint is the target + offset - 2 °C while heating (target + offset + 2 °C while cooling), so a large offset keeps the AC working while idle: offset +10 and target 21 °C give 29 °C. With large offsets use `Turn off` as the idle action. The same applies to a TRV in `Setback`; `Turn off`, `Low setpoint`, and `Target − 2 °C` do not use the offset.
 
 The offset is applied before the device limits (`min_temp`/`max_temp`) and the step rounding, and it is kept for the `Setback` idle action. It has no effect in `Proportional` mode. The field is only offered in rooms with an external room sensor, because Managed rooms have no reference to correct against; an old value stays ignored there. On Fahrenheit systems the field is shown in °F.
 
@@ -243,6 +243,10 @@ Useful for battery-powered Zigbee TRVs that enter deep sleep when set to `off` a
 ### Setback
 
 Works as for ACs (see [Setback](#setback) above): the TRV stays in heat with its setpoint at the distance below the room target, so it evens out small dips itself. A TRV in `auto` is set to `heat` with the setback. TRVs take any setpoint in their range, so RoomMind does not step towards the target for them: a TRV that still shows the raised setpoint of the run that just ended (above the target) three minutes after the setback is turned off for that pause, and nothing is remembered. A TRV that still shows an earlier target or setback, for example after the switch to eco at night, gets the setback again after ten minutes. A value the TRV shows by itself short of the target (for example a firmware minimum while the window is open) is kept and not sent again.
+
+### Target − 2 °C
+
+During normal idle, RoomMind keeps a TRV already in heat mode at the room's current heating target minus 2 °C (3.6 °F), rounded and limited to what the TRV supports. For example, a 21 °C room target sends 19 °C even if the TRV's minimum is 5 °C. Fixed and dynamic offsets are not added. The TRV may still heat at the lower target. Window pause, explicit shutoff, and heating restrictions take precedence.
 
 ## Evaporator Drying
 

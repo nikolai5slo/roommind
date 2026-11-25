@@ -309,6 +309,8 @@ export class RsDeviceSection extends LitElement {
       );
     } else if (device.idle_action === "low") {
       parts.push(localize("devices.idle_action_low", l));
+    } else if (device.idle_action === "target_minus_2") {
+      parts.push(this._targetMinusIdleLabel());
     } else if (device.idle_action === "setback") {
       parts.push(localize("devices.idle_action_setback", l));
     }
@@ -691,6 +693,12 @@ export class RsDeviceSection extends LitElement {
     </div>`;
   }
 
+  private _targetMinusIdleLabel(): string {
+    return localize("devices.idle_action_target_minus_2", this.hass.language, {
+      delta: `${formatNumber(toDisplayDelta(IDLE_SETBACK_OFFSET_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+    });
+  }
+
   private _renderIdleGroup(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
@@ -701,10 +709,13 @@ export class RsDeviceSection extends LitElement {
     const idle: IdleAction = device.idle_action ?? "off";
     const option = (value: IdleAction) => ({
       value,
-      label: localize(`devices.idle_action_${value}`, l),
+      label:
+        value === "target_minus_2"
+          ? this._targetMinusIdleLabel()
+          : localize(`devices.idle_action_${value}`, l),
     });
     const options = isTrv
-      ? [option("off"), option("low"), option("setback")]
+      ? [option("off"), option("low"), option("setback"), option("target_minus_2")]
       : [
           option("off"),
           ...(hvacModes.includes("fan_only") ? [option("fan_only")] : []),
@@ -1155,9 +1166,12 @@ export class RsDeviceSection extends LitElement {
       if (deviceType === "ac" && updated.setpoint_mode === "dynamic_offset") {
         updated.setpoint_mode = "direct";
       }
-      // idle_action="low" is TRV-only; the backend schema rejects it for ACs.
+      // Low setpoint and target minus 2 are TRV-only.
       // Reset when switching to AC so the next save does not fail.
-      if (deviceType === "ac" && updated.idle_action === "low") {
+      if (
+        deviceType === "ac" &&
+        (updated.idle_action === "low" || updated.idle_action === "target_minus_2")
+      ) {
         updated.idle_action = "off";
       }
       // coil_dry="on" is AC-only (no evaporator coil on a TRV); the backend
@@ -1190,7 +1204,7 @@ export class RsDeviceSection extends LitElement {
   private _onIdleActionChange(entityId: string, idleAction: string): void {
     const newDevices = this.devices.map((d) => {
       if (d.entity_id !== entityId) return d;
-      const updated = { ...d, idle_action: idleAction as "off" | "fan_only" | "setback" | "low" };
+      const updated = { ...d, idle_action: idleAction as IdleAction };
       if (idleAction === "fan_only" && !d.idle_fan_mode) {
         updated.idle_fan_mode = "low";
       }
