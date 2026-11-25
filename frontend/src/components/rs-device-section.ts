@@ -309,6 +309,14 @@ export class RsDeviceSection extends LitElement {
     if (device.setpoint_mode === "direct" && this.selectedTempSensor && !hasValve) {
       parts.push(localize("devices.setpoint_mode_direct", l));
     }
+    if (
+      device.setpoint_mode === "dynamic_offset" &&
+      this.selectedTempSensor &&
+      this.selectedTempSensor !== device.entity_id &&
+      !hasValve
+    ) {
+      parts.push(localize("devices.setpoint_mode_dynamic_offset", l));
+    }
     if (hasValve && this.selectedTempSensor) parts.push(localize("devices.valve_direct_badge", l));
     if (this.valveProtectionEnabled && this.valveProtectionExclude.has(device.entity_id)) {
       parts.push(localize("devices.valve_protection_excluded", l));
@@ -616,6 +624,11 @@ export class RsDeviceSection extends LitElement {
   private _renderControlGroup(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
+    const canUseDynamic = device.type === "trv" && this.selectedTempSensor !== id;
+    const mode =
+      device.setpoint_mode === "dynamic_offset" && !canUseDynamic
+        ? "direct"
+        : (device.setpoint_mode ?? "proportional");
     return html`<div class="group">
       <h4 class="group-title">
         ${localize("devices.setpoint_mode", l)}
@@ -626,17 +639,25 @@ export class RsDeviceSection extends LitElement {
         [
           { value: "proportional", label: localize("devices.setpoint_mode_proportional", l) },
           { value: "direct", label: localize("devices.setpoint_mode_direct", l) },
+          ...(canUseDynamic
+            ? [
+                {
+                  value: "dynamic_offset",
+                  label: localize("devices.setpoint_mode_dynamic_offset", l),
+                },
+              ]
+            : []),
         ],
-        device.setpoint_mode ?? "proportional",
+        mode,
         (v) => this._onSetpointModeChange(id, v),
       )}
       ${
-        device.setpoint_mode === "direct"
+        mode !== "proportional"
           ? html`<rs-number-field
               .hass=${this.hass}
               kind="temperature-delta"
-              .label=${localize("devices.setpoint_offset", l)}
-              .info=${localize("devices.setpoint_offset_info", l)}
+              .label=${localize(mode === "dynamic_offset" ? "devices.setpoint_offset_fallback" : "devices.setpoint_offset", l)}
+              .info=${localize(mode === "dynamic_offset" ? "devices.setpoint_offset_fallback_info" : "devices.setpoint_offset_info", l)}
               .value=${device.setpoint_offset ?? 0}
               .min=${-10}
               .max=${10}
@@ -1061,6 +1082,9 @@ export class RsDeviceSection extends LitElement {
     const newDevices = this.devices.map((d) => {
       if (d.entity_id !== entityId) return d;
       const updated: DeviceConfig = { ...d, type: deviceType };
+      if (deviceType === "ac" && updated.setpoint_mode === "dynamic_offset") {
+        updated.setpoint_mode = "direct";
+      }
       // idle_action="low" is TRV-only; the backend schema rejects it for ACs.
       // Reset when switching to AC so the next save does not fail.
       if (deviceType === "ac" && updated.idle_action === "low") {
@@ -1124,7 +1148,7 @@ export class RsDeviceSection extends LitElement {
 
   private _onSetpointModeChange(entityId: string, mode: string): void {
     const newDevices = this.devices.map((d) =>
-      d.entity_id === entityId ? { ...d, setpoint_mode: mode as "proportional" | "direct" } : d,
+      d.entity_id === entityId ? { ...d, setpoint_mode: mode as DeviceConfig["setpoint_mode"] } : d,
     );
     this._fireDeviceChanged(newDevices);
   }

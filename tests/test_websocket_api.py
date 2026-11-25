@@ -3189,6 +3189,17 @@ async def test_setpoint_offset_schema_default_and_range():
         _validate({"entity_id": "climate.ac", "type": "ac", "setpoint_offset": -10.5})
 
 
+def test_dynamic_offset_mode_is_accepted_only_for_trvs():
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+    device = {"entity_id": "climate.dev", "type": "trv", "setpoint_mode": "dynamic_offset"}
+    message = {"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]}
+    assert schema(message)["devices"][0]["setpoint_mode"] == "dynamic_offset"
+    with pytest.raises(vol.Invalid, match="only supported for TRVs"):
+        schema({**message, "devices": [{**device, "type": "ac"}]})
+
+
 @pytest.mark.asyncio
 async def test_coil_dry_rejects_on_for_trv():
     """A TRV has no evaporator coil."""
