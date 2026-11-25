@@ -119,7 +119,7 @@ def test_tracker_converts_units_rejects_nonfinite_and_bounds_offset():
         (21.2, {}, 19.0),
         (6.0, {}, 5.0),
         (21.0, {"force_off": True}, None),
-        (21.0, {"window_paused": True}, None),
+        (21.0, {"window_open": True}, None),
         (21.0, {"compressor_forced_off": {TRV}}, None),
         (21.0, {"current_temp": None}, None),
         (None, {}, None),
@@ -150,3 +150,21 @@ async def test_target_minus_two_idle_action(heat_target, apply_kwargs, expected)
     else:
         assert not turned_off
         assert _sent(hass) == [expected]
+
+
+@pytest.mark.asyncio
+async def test_target_minus_two_preserves_cooling_side_of_range():
+    hass = build_hass()
+    trv = _device(21.0)
+    attrs = {**trv.attributes, "target_temp_low": 21.0, "target_temp_high": 25.0}
+    del attrs["temperature"]
+    hass.states.get = {TRV: State(TRV, "heat", attrs)}.get
+    room = make_room(thermostats=[TRV], climate_mode="heat_only")
+    room["devices"][0]["idle_action"] = "target_minus_2"
+    controller = MPCController(hass, room, model_manager=RoomModelManager())
+
+    await controller.async_apply(MODE_IDLE, TargetTemps(heat=21.0, cool=None), current_temp=21.0)
+
+    assert [c.args[1:3] for c in hass.services.async_call.call_args_list] == [
+        ("set_temperature", {"entity_id": TRV, "target_temp_low": 19.0, "target_temp_high": 25.0})
+    ]
