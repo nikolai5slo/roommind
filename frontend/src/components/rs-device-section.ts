@@ -383,6 +383,14 @@ export class RsDeviceSection extends LitElement {
     if (device.setpoint_mode === "direct" && this.selectedTempSensor && !hasValve) {
       parts.push(localize("devices.setpoint_mode_direct", l));
     }
+    if (
+      device.setpoint_mode === "dynamic_offset" &&
+      this.selectedTempSensor &&
+      this.selectedTempSensor !== device.entity_id &&
+      !hasValve
+    ) {
+      parts.push(localize("devices.setpoint_mode_dynamic_offset", l));
+    }
     if (hasValve && this.selectedTempSensor) parts.push(localize("devices.valve_direct_badge", l));
     if (this.valveProtectionEnabled && this.valveProtectionExclude.has(device.entity_id)) {
       parts.push(localize("devices.valve_protection_excluded", l));
@@ -678,6 +686,7 @@ export class RsDeviceSection extends LitElement {
         .hass=${this.hass}
         .device=${device}
         .hasSensor=${!!this.selectedTempSensor}
+        .selectedTempSensor=${this.selectedTempSensor}
         .otherHeater=${otherHeater}
         .valveProtectionEnabled=${this.valveProtectionEnabled}
         .valveProtectionExcluded=${this.valveProtectionExclude.has(id)}

@@ -56,6 +56,7 @@ function typePatch(type: DeviceType, device: DeviceConfig): Partial<DeviceConfig
     return {
       type,
       ...NO_VALVE,
+      ...(device.setpoint_mode === "dynamic_offset" ? { setpoint_mode: "direct" as const } : {}),
       ...(device.idle_action === "low" ? { idle_action: "off" as const } : {}),
     };
   return {
@@ -93,6 +94,7 @@ export class RsDeviceSettings extends LitElement {
   @property({ attribute: false }) public device!: DeviceConfig;
   /** A room of the device has its own temperature sensor (Full Control). */
   @property({ type: Boolean }) public hasSensor = false;
+  @property({ type: String }) public selectedTempSensor = "";
   /** Something else heats the device's room as well, so it may be kept to cooling. */
   @property({ type: Boolean }) public otherHeater = false;
   /** The device serves several rooms: asked by what it heats with, that sets the type too. */
@@ -213,6 +215,12 @@ export class RsDeviceSettings extends LitElement {
   private _renderControlGroup() {
     const l = this.hass.language;
     const device = this.device;
+    const canUseDynamic =
+      !this.shared && device.type === "trv" && this.selectedTempSensor !== device.entity_id;
+    const mode =
+      device.setpoint_mode === "dynamic_offset" && !canUseDynamic
+        ? "direct"
+        : (device.setpoint_mode ?? "proportional");
     return html`<div class="group">
       <h4 class="group-title">
         ${localize("devices.setpoint_mode", l)}
@@ -223,17 +231,35 @@ export class RsDeviceSettings extends LitElement {
         [
           { value: "proportional", label: localize("devices.setpoint_mode_proportional", l) },
           { value: "direct", label: localize("devices.setpoint_mode_direct", l) },
+          ...(canUseDynamic
+            ? [
+                {
+                  value: "dynamic_offset",
+                  label: localize("devices.setpoint_mode_dynamic_offset", l),
+                },
+              ]
+            : []),
         ],
-        device.setpoint_mode ?? "proportional",
+        mode,
         (v) => this._onSetpointModeChange(v),
       )}
       ${
-        device.setpoint_mode === "direct"
+        mode !== "proportional"
           ? html`<rs-number-field
               .hass=${this.hass}
               kind="temperature-delta"
-              .label=${localize("devices.setpoint_offset", l)}
-              .info=${localize("devices.setpoint_offset_info", l)}
+              .label=${localize(
+                mode === "dynamic_offset"
+                  ? "devices.setpoint_offset_fallback"
+                  : "devices.setpoint_offset",
+                l,
+              )}
+              .info=${localize(
+                mode === "dynamic_offset"
+                  ? "devices.setpoint_offset_fallback_info"
+                  : "devices.setpoint_offset_info",
+                l,
+              )}
               .value=${device.setpoint_offset ?? 0}
               .min=${-10}
               .max=${10}
@@ -712,7 +738,7 @@ export class RsDeviceSettings extends LitElement {
   }
 
   private _onSetpointModeChange(mode: string): void {
-    this._patch({ setpoint_mode: mode as "proportional" | "direct" });
+    this._patch({ setpoint_mode: mode as DeviceConfig["setpoint_mode"] });
   }
 
   private _onSetpointOffsetChange(value: number): void {

@@ -77,6 +77,7 @@ from .utils.device_utils import (
     ROOM_DEVICE_KEYS,
     SETBACK_OFFSET_MAX,
     SETBACK_OFFSET_MIN,
+    SETPOINT_MODE_DYNAMIC_OFFSET,
     SETPOINT_OFFSET_MAX,
     SETPOINT_OFFSET_MIN,
     VALVE_CLOSING_MODES,
@@ -140,6 +141,12 @@ def _validate_device_valve(device: dict) -> dict:
         raise vol.Invalid("direct valve control is only supported for TRVs (type='trv')")
     if device.get("valve_closing_entity") and device.get("valve_closing_entity") == device.get("valve_opening_entity"):
         raise vol.Invalid("valve_opening_entity and valve_closing_entity must differ")
+    return device
+
+
+def _validate_device_setpoint_mode(device: dict) -> dict:
+    if device.get("setpoint_mode") == SETPOINT_MODE_DYNAMIC_OFFSET and device.get("type") != "trv":
+        raise vol.Invalid("Dynamic offset is only supported for TRVs (type='trv')")
     return device
 
 
@@ -582,7 +589,9 @@ _DEVICE_SCHEMA = vol.Schema(
             vol.Optional("setback_offset"): vol.Any(
                 None, vol.All(vol.Coerce(float), vol.Range(min=SETBACK_OFFSET_MIN, max=SETBACK_OFFSET_MAX))
             ),
-            vol.Optional("setpoint_mode", default="proportional"): vol.In(["proportional", "direct"]),
+            vol.Optional("setpoint_mode", default="proportional"): vol.In(
+                ["proportional", "direct", SETPOINT_MODE_DYNAMIC_OFFSET]
+            ),
             vol.Optional("setpoint_offset", default=0.0): vol.All(
                 vol.Coerce(float), vol.Range(min=SETPOINT_OFFSET_MIN, max=SETPOINT_OFFSET_MAX)
             ),
@@ -611,6 +620,7 @@ _DEVICE_SCHEMA = vol.Schema(
         _validate_device_idle_action,
         _validate_device_coil_dry,
         _validate_device_valve,
+        _validate_device_setpoint_mode,
     )
 )
 

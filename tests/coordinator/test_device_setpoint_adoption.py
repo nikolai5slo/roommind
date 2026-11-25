@@ -6,6 +6,7 @@ import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.roommind.const import DEVICE_SETPOINT_ECHO_SECONDS, ROOMMIND_CONTEXT_ID
 from custom_components.roommind.coordinator import _setpoint_side
@@ -46,6 +47,7 @@ def _devices(hass, **devices):
             s = MagicMock()
             s.state = state
             s.attributes = attrs
+            s.last_reported = dt_util.utcnow()
             return s
         return base(eid)
 
@@ -77,6 +79,42 @@ async def test_dial_value_becomes_the_room_target(hass, mock_config_entry):
     assert override["override_type"] == "custom"
     assert room["override_active"] is True
     assert room["heat_target"] == 28.0
+
+
+@pytest.mark.asyncio
+async def test_dynamic_offset_echo_is_ignored_and_manual_turn_uses_applied_offset(hass, mock_config_entry):
+    room = {
+        **FOLLOW_ROOM,
+        "devices": [{"entity_id": TRV, "type": "trv", "setpoint_mode": "dynamic_offset", "setpoint_offset": -1.0}],
+    }
+    coordinator, store, clock = _setup(hass, mock_config_entry, room, {"control_mode": "bangbang"})
+
+    def report(target, reading):
+        _devices(
+            hass, **{TRV: ("heat", {"temperature": target, "current_temperature": reading, "target_temp_step": 0.5})}
+        )
+        # The common room sensor mock has no timestamp.
+        get = hass.states.get
+
+        def with_timestamp(eid):
+            state = get(eid)
+            if eid == room["temperature_sensor"]:
+                state.last_reported = dt_util.utcnow()
+            return state
+
+        hass.states.get = with_timestamp
+
+    report(19.0, 22.0)
+    live = await _cycle(coordinator, clock)
+    assert live["dynamic_offsets"] == {TRV: {"offset_c": 2.0, "fallback": False}}
+    coordinator.device_setpoints.note_command(TRV, "set_temperature", {"temperature": 23.0})
+    report(23.0, 24.0)
+    await _cycle(coordinator, clock)
+    store.async_update_room.assert_not_awaited()
+
+    report(24.0, 24.0)
+    await _cycle(coordinator, clock)
+    assert store.async_update_room.await_args.args[1]["override_heat"] == 22.0
 
 
 @pytest.mark.asyncio
