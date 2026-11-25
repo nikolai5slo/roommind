@@ -128,6 +128,7 @@ from .managers.residual_heat_tracker import (
 )
 from .managers.room_fan_manager import RoomFanTracker, room_fan_claims
 from .managers.solar_sensor_manager import RoomSolar, SolarSensorManager
+from .managers.trv_offset_tracker import TRVOffsetTracker
 from .managers.valve_manager import ValveManager
 from .managers.weather_manager import WeatherManager
 from .managers.window_manager import WindowManager
@@ -144,6 +145,7 @@ from .utils.device_utils import (
     get_trv_eids,
     get_valve_entities,
     room_contributes_to_group,
+    uses_dynamic_offset,
 )
 from .utils.history_store import HistoryStore
 from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state
@@ -362,6 +364,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         self._model_inputs: dict[str, dict[str, float]] = {}
         # Offset of each AC's own sensor from the room sensor while it runs (setpoints in the device's frame)
         self._head_offsets = HeadOffsetTracker()
+        self._trv_offsets = TRVOffsetTracker(time.monotonic, dt_util.utcnow)
         # Setpoints changed on the devices themselves, taken over as an override where the room opts in (#259).
         # Kept across reloads: a setpoint sent just before one may be reported just after it.
         self.device_setpoints: DeviceSetpointTracker = hass.data.setdefault(DOMAIN, {}).setdefault(
@@ -710,6 +713,15 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         if self._mold_manager.dirty:
             await store.async_save_settings({"mold_notify_state": self._mold_manager.get_state()})
             self._mold_manager.dirty = False
+        self._trv_offsets.prune(
+            {
+                d["entity_id"]
+                for room in stored_rooms.values()
+                if room.get("temperature_sensor")
+                for d in room.get("devices", [])
+                if d.get("entity_id") and uses_dynamic_offset(d)
+            }
+        )
         self.device_setpoints.prune(set(build_rooms_devices_map(stored_rooms)))
         # Persist learned AC sensor offsets (piggyback on thermal save cycle)
         if self._head_offsets.dirty and self._thermal_save_count == 0:
@@ -994,6 +1006,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 # RoomMind's dry runs to its stop point: the remote moves how far it dries, not the room band
                 continue
             offset = get_setpoint_offset(devices, eid) if full_control else 0.0
+            if full_control and uses_dynamic_offset(device):
+                applied = self._trv_offsets.applied(eid, room["temperature_sensor"])
+                if applied is not None:
+                    offset = applied.celsius
             for attr, (before, after) in changes.items():
                 side = _setpoint_side(attr, state, device.get("type", ""), climate_mode)
                 if side is None:
@@ -1321,6 +1337,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             q_rebound=q_rebound,
             previous_heat_sources=self._heat_source_states.get(area_id, "none"),
             head_offsets=self._head_offsets,
+            trv_offsets=self._trv_offsets,
             price_level=self._price_level_for(room),
             planning_temp=planning_temp,
             device_setpoints=self.device_setpoints,
@@ -1866,6 +1883,10 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             compressor_held=compressor_forced_on,
         )
 
+        for eid in all_device_eids:
+            if eid not in controller.dynamic_offset_active_eids:
+                self._trv_offsets.forget(eid)
+
         room_state = self._build_room_state_dict(
             area_id=area_id,
             room=room,
@@ -2297,6 +2318,13 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             _mode_relevant_eids -= set(get_ac_eids(_room_devices))
         _all_direct = bool(_mode_relevant_eids) and _mode_relevant_eids <= _direct_eids
         _direct_offsets = get_setpoint_offsets(_room_devices) if has_external_sensor else {}
+        dynamic_offsets = {}
+        if has_external_sensor and mode == MODE_HEATING and (room_sensor := room.get("temperature_sensor")):
+            for device in _room_devices:
+                if uses_dynamic_offset(device) and (eid := device.get("entity_id")):
+                    if (offset := self._trv_offsets.applied(eid, room_sensor)) is not None:
+                        _direct_offsets[eid] = offset.celsius
+                        dynamic_offsets[eid] = {"offset_c": offset.celsius, "fallback": offset.fallback}
         # One shown value only when every driven device agrees on the offset
         _relevant_offsets = {_direct_offsets.get(eid, 0.0) for eid in _mode_relevant_eids}
         _display_offset = _relevant_offsets.pop() if _all_direct and len(_relevant_offsets) == 1 else 0.0
@@ -2329,6 +2357,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
             "schedule_temp_warnings": schedule_temp_warnings,
             "mode": display_mode,
             "commanded_mode": mode,
+            **({"dynamic_offsets": dynamic_offsets} if dynamic_offsets else {}),
             "heating_power": round(display_pf * 100) if display_mode != MODE_IDLE else 0,
             "device_setpoint": self._compute_device_setpoint_orchestrated(
                 heat_source_plan,

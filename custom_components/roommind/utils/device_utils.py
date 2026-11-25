@@ -39,6 +39,7 @@ VALVE_CLOSING_MODES = (VALVE_CLOSING_DEGREE, VALVE_IDLE_OPENING, VALVE_SINGLE)
 
 SETPOINT_MODE_PROPORTIONAL = "proportional"
 SETPOINT_MODE_DIRECT = "direct"
+SETPOINT_MODE_DYNAMIC_OFFSET = "dynamic_offset"
 
 # Per-device offset (°C) added to the room target in direct mode, for devices
 # whose internal sensor reads differently from the room sensor (#369).
@@ -294,13 +295,8 @@ def get_setback_auto_off(devices: list[dict], entity_id: str) -> bool:
 
 
 def get_direct_setpoint_eids(devices: list[dict]) -> set[str]:
-    """Return entity IDs of devices with setpoint_mode='direct'."""
+    """Return devices that use the room target rather than a proportional boost."""
     return {d["entity_id"] for d in devices if d.get("entity_id") and _is_direct(d)}
-
-
-def _is_direct(device: dict) -> bool:
-    """Direct setpoint mode; a TRV with direct valve control (#413) always gets the boost."""
-    return device.get("setpoint_mode") == SETPOINT_MODE_DIRECT and not has_direct_valve(device)
 
 
 def has_direct_valve(device: dict) -> bool:
@@ -309,6 +305,22 @@ def has_direct_valve(device: dict) -> bool:
         device.get("type") == DEVICE_TYPE_TRV
         and device.get("valve_opening_entity")
         and (device.get("valve_closing_entity") or device.get("valve_closing_mode") == VALVE_SINGLE)
+    )
+
+
+def uses_dynamic_offset(device: dict) -> bool:
+    """Dynamic compensation is only for TRVs regulating their own valve."""
+    return (
+        device.get("setpoint_mode") == SETPOINT_MODE_DYNAMIC_OFFSET
+        and device.get("type") == DEVICE_TYPE_TRV
+        and not has_direct_valve(device)
+    )
+
+
+def _is_direct(device: dict) -> bool:
+    """A TRV with direct valve control (#413) always gets the boost."""
+    return uses_dynamic_offset(device) or (
+        device.get("setpoint_mode") == SETPOINT_MODE_DIRECT and not has_direct_valve(device)
     )
 
 

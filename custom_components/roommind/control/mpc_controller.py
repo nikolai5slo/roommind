@@ -72,6 +72,7 @@ from ..utils.device_utils import (
     get_valve_entities,
     get_valve_off_eids,
     has_reliable_hvac_modes,
+    uses_dynamic_offset,
 )
 from ..utils.temp_utils import celsius_delta_to_ha, celsius_to_ha_temp
 from .direct_valve import async_release_valve, async_set_valve, clear_valve_cache
@@ -84,6 +85,7 @@ if TYPE_CHECKING:
     from ..managers.head_offset_tracker import HeadOffsetTracker
     from ..managers.heat_source_orchestrator import HeatSourcePlan
     from ..managers.solar_sensor_manager import RoomSolar
+    from ..managers.trv_offset_tracker import TRVOffsetTracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1557,6 +1559,7 @@ class MPCController:
         q_rebound: float | None = None,
         previous_heat_sources: str = "none",
         head_offsets: HeadOffsetTracker | None = None,
+        trv_offsets: TRVOffsetTracker | None = None,
         price_level: str | None = None,
         planning_temp: float | None = None,
         device_setpoints: DeviceSetpointTracker | None = None,
@@ -1568,6 +1571,11 @@ class MPCController:
         self._devices: list[dict] = room_config.get("devices", [])
         self._direct_eids: set[str] = get_direct_setpoint_eids(self._devices)
         self._direct_offsets: dict[str, float] = get_setpoint_offsets(self._devices)
+        self._dynamic_offset_eids = {
+            d["entity_id"] for d in self._devices if d.get("entity_id") and uses_dynamic_offset(d)
+        }
+        self._trv_offsets = trv_offsets
+        self.dynamic_offset_active_eids: set[str] = set()
         self._valve_entities: dict[str, ValveEntities] = get_valve_entities(self._devices)
         self.climate_mode: str = room_config.get("climate_mode", "auto")
         self.outdoor_temp = outdoor_temp
@@ -2411,6 +2419,7 @@ class MPCController:
         # after backward-compat conversion so legacy callers get a TargetTemps.
         self._idle_targets = targets
         self._force_off = force_off
+        self.dynamic_offset_active_eids.clear()
         self._conflicting_modes = compressor_conflicting_modes or {}
         _group_modes = compressor_group_modes or {}
         self.setback_eids = []
@@ -2651,16 +2660,8 @@ class MPCController:
                             t = min(trv_heat_boost, t)
                         else:
                             t = trv_heat_boost if self.has_external_sensor else effective_target
-                        if await self._async_drive_valve_only(cmd.entity_id, cmd.power_fraction, effective_target):
-                            continue
-                        ha_t = self._heating_setpoint_ha(cmd.entity_id, t, effective_target, direct_target)
-                        await self._call("set_hvac_mode", {"entity_id": cmd.entity_id, "hvac_mode": "heat"})
-                        await self._async_drive_valve(cmd.entity_id, cmd.power_fraction, effective_target)
-                        await self._call(
-                            "set_temperature",
-                            {"entity_id": cmd.entity_id, "temperature": ha_t, "hvac_mode": "heat"},
-                            temp_intent="heat",
-                            deadband=self._proportional_deadband(cmd.entity_id, current_temp, effective_target),
+                        await self._async_apply_trv_heat(
+                            cmd.entity_id, cmd.power_fraction, t, effective_target, direct_target, current_temp
                         )
                     else:  # ac
                         if self.has_external_sensor and current_temp is not None:
@@ -2753,16 +2754,8 @@ class MPCController:
                     )
                     await self._async_release_valve(eid)
                     continue
-                if await self._async_drive_valve_only(eid, power_fraction, effective_target):
-                    continue
-                ha_t = self._heating_setpoint_ha(eid, trv_target, effective_target, direct_target)
-                await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "heat"})
-                await self._async_drive_valve(eid, power_fraction, effective_target)
-                await self._call(
-                    "set_temperature",
-                    {"entity_id": eid, "temperature": ha_t, "hvac_mode": "heat"},
-                    temp_intent="heat",
-                    deadband=self._proportional_deadband(eid, current_temp, effective_target),
+                await self._async_apply_trv_heat(
+                    eid, power_fraction, trv_target, effective_target, direct_target, current_temp
                 )
             # ACs: proportional setpoint in Full Control, actual target otherwise
             if self.has_external_sensor and current_temp is not None:
@@ -3293,6 +3286,46 @@ class MPCController:
         if direct is not None:
             return direct
         return self._boost_setpoint_ha(eid, proportional_celsius, effective_target)
+
+    async def _async_apply_trv_heat(
+        self,
+        eid: str,
+        power_fraction: float,
+        proportional_target: float,
+        effective_target: float,
+        direct_target: float | None,
+        current_temp: float | None,
+    ) -> None:
+        if await self._async_drive_valve_only(eid, power_fraction, effective_target):
+            return
+
+        offset = None
+        tracker = self._trv_offsets
+        sensor = self.room_config.get("temperature_sensor")
+        if (
+            self.has_external_sensor
+            and tracker is not None
+            and sensor
+            and sensor != eid
+            and eid in self._dynamic_offset_eids
+        ):
+            self.dynamic_offset_active_eids.add(eid)
+            offset = tracker.estimate(self.hass, eid, sensor, self._direct_offsets.get(eid, 0.0))
+            target = effective_target if direct_target is None else direct_target
+            ha_target = celsius_to_ha_temp(self.hass, target + offset.celsius)
+        else:
+            ha_target = self._heating_setpoint_ha(eid, proportional_target, effective_target, direct_target)
+
+        await self._call("set_hvac_mode", {"entity_id": eid, "hvac_mode": "heat"})
+        await self._async_drive_valve(eid, power_fraction, effective_target)
+        result = await self._call(
+            "set_temperature",
+            {"entity_id": eid, "temperature": ha_target, "hvac_mode": "heat"},
+            temp_intent="heat",
+            deadband=self._proportional_deadband(eid, current_temp, effective_target),
+        )
+        if offset is not None and tracker is not None and result in (_CALL_SENT, _CALL_CONFIRMED):
+            tracker.note_applied(eid, offset)
 
     def _boost_setpoint_ha(self, eid: str, celsius: float, effective_target: float) -> float:
         """HA-unit proportional heating setpoint, kept below the device's max_temp (``boost_cap_ha``)."""

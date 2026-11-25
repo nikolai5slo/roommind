@@ -77,7 +77,7 @@ RoomMind writes its setpoint to every device it controls and sets it again when 
 - After a device was unavailable, or after a room was not controlled for a while (e.g. its area was deleted), the first setpoint it reports is not taken over.
 - While climate control is off for the room or globally, nothing is taken over: RoomMind sends no commands then, the device keeps whatever is set on it.
 
-## Setpoint Mode: Proportional vs Direct
+## Setpoint modes
 
 `Setpoint mode` is relevant for thermostat/TRV devices in `Full Control` rooms.
 
@@ -117,7 +117,13 @@ On an AC with the `Setback` idle action the idle setpoint is the target + offset
 
 The offset is applied before the device limits (`min_temp`/`max_temp`) and the step rounding, and it is kept for the `Setback` idle action. It has no effect in `Proportional` mode. The field is only offered in rooms with an external room sensor, because Managed rooms have no reference to correct against; an old value stays ignored there. On Fahrenheit systems the field is shown in °F.
 
-#### Learned sensor offset (ACs)
+### Dynamic offset (TRVs)
+
+Choose **Dynamic offset** in a TRV's **Setpoint mode** when the room has a separate temperature sensor and the TRV is not using direct valve control. While RoomMind calls for heat, it adds the smoothed difference between the TRV's reading and the room reading to the room target. For example, with a 21 °C target, a room reading of 20.5 °C and a TRV reading of 23 °C, the compensated setpoint is 23.5 °C before device rounding. The TRV's firmware still controls the valve; RoomMind does not write calibration or valve position.
+
+The offset is bounded to ±10 °C and sensor-driven offset changes are spaced at least five minutes apart during a heating run. The TRV's setpoint limits and rounding still apply. If either reading is unavailable or its entity hasn't reported for 30 minutes, the configured **Fallback offset** is used if RoomMind is still calling for heat. Normal idle, window pause, and shutdown behavior are unchanged.
+
+### Learned sensor offset (ACs)
 
 An AC regulates on the sensor in its indoor unit. A wall unit under the ceiling often reads the warm layer: warmer than the room sensor while it runs, and warmer still once it stops. RoomMind learns this offset per AC from the device's `current_temperature`, separately for heating, cooling and idle, while the device is switched on and reports that state in `hvac_action` (readings from the first 4 minutes after a start or stop are skipped; a device that is off, or in fan or dry mode, teaches nothing). Once an offset has 10 readings, it is applied in steps of 0.5 °C (an offset below 0.25 °C changes nothing, and the applied step only moves when the learned value has moved clearly), and an AC in `Proportional` mode gets its setpoints in its own frame: the proportional heating and cooling setpoint and the setpoint kept during the compressor min-run use the heating or cooling offset, and the `Setback` idle setpoint uses the idle offset. The device then stops and restarts where the room, not its own sensor, is at the intended temperature.
 
