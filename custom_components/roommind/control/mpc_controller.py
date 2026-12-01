@@ -2929,9 +2929,16 @@ class MPCController:
         if state is None or state.state != "heat":
             return False
         self.idle_heating_eids.add(eid)
+        idle_target = celsius_to_ha_temp(self.hass, heat_target - DEFAULT_IDLE_SETBACK_OFFSET)
+        min_temp = state.attributes.get("min_temp")
+        if min_temp is not None:
+            try:
+                idle_target = max(idle_target, float(min_temp))
+            except (TypeError, ValueError):
+                pass
         await self._call(
             "set_temperature",
-            {"entity_id": eid, "temperature": celsius_to_ha_temp(self.hass, heat_target - DEFAULT_IDLE_SETBACK_OFFSET)},
+            {"entity_id": eid, "temperature": idle_target},
             temp_intent="heat",
         )
         return True

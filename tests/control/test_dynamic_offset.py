@@ -168,3 +168,19 @@ async def test_target_minus_two_preserves_cooling_side_of_range():
     assert [c.args[1:3] for c in hass.services.async_call.call_args_list] == [
         ("set_temperature", {"entity_id": TRV, "target_temp_low": 19.0, "target_temp_high": 25.0})
     ]
+
+
+@pytest.mark.asyncio
+async def test_target_minus_two_clamps_to_device_minimum():
+    hass = build_hass()
+    trv = _device(23.0, temperature=22.0)
+    hass.states.get = {
+        TRV: State(TRV, trv.state, {**trv.attributes, "min_temp": 6.0}),
+    }.get
+    room = make_room(thermostats=[TRV], climate_mode="heat_only")
+    room["devices"][0]["idle_action"] = "target_minus_2"
+    controller = MPCController(hass, room, model_manager=RoomModelManager())
+
+    await controller.async_apply(MODE_IDLE, TargetTemps(heat=7.0, cool=None), current_temp=7.0)
+
+    assert _sent(hass) == [6.0]
