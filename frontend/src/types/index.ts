@@ -154,6 +154,7 @@ export interface DeviceConfig {
   setpoint_offset?: number; // °C added in direct mode or used as the dynamic fallback, default 0
   setback_offset?: number | null; // °C from the target while idle in setback, unset = 2 (0 for a direct TRV with room sensor)
   max_boost?: number | null; // °C a proportional AC may be set past the target, unset/null = no own limit (#601)
+  dynamic_power_boost?: number; // extra °C at 100% requested heating power in Dynamic offset mode
   coil_dry?: "inherit" | "on" | "off"; // default "inherit"
   coil_dry_minutes?: number; // 0 = inherit global
   coil_dry_mode?: "" | "fan_only" | "dry"; // "" = inherit global
