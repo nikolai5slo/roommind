@@ -56,7 +56,9 @@ class TRVOffsetTracker:
         self._utcnow = utcnow
         self._readings: dict[str, _Reading] = {}
 
-    def estimate(self, hass: HomeAssistant, eid: str, room_sensor: str, fallback: float) -> TRVOffset:
+    def estimate(
+        self, hass: HomeAssistant, eid: str, room_sensor: str, fallback: float, *, power_boost: float = 0.0
+    ) -> TRVOffset:
         record = self._readings.get(eid)
         if record is None or record.room_sensor != room_sensor:
             record = self._readings[eid] = _Reading(room_sensor)
@@ -83,7 +85,8 @@ class TRVOffsetTracker:
             and self._now() - record.applied_at < _OFFSET_DWELL_SECONDS
         ):
             return record.applied
-        return TRVOffset(round(record.filtered, 2))
+        total = max(SETPOINT_OFFSET_MIN, min(SETPOINT_OFFSET_MAX, record.filtered + power_boost))
+        return TRVOffset(round(total, 2))
 
     def note_applied(self, eid: str, value: TRVOffset) -> None:
         record = self._readings[eid]

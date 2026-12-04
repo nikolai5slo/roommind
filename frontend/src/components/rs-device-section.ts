@@ -663,7 +663,22 @@ export class RsDeviceSection extends LitElement {
               .min=${-10}
               .max=${10}
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                this._onSetpointOffsetChange(id, e.detail.value)}
+                this._onSetpointOffsetChange(id, "setpoint_offset", e.detail.value)}
+            ></rs-number-field>`
+          : nothing
+      }
+      ${
+        mode === "dynamic_offset"
+          ? html`<rs-number-field
+              .hass=${this.hass}
+              kind="temperature-delta"
+              .label=${localize("devices.dynamic_power_boost", l)}
+              .info=${localize("devices.dynamic_power_boost_info", l)}
+              .value=${device.dynamic_power_boost ?? 0}
+              .min=${0}
+              .max=${10}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this._onSetpointOffsetChange(id, "dynamic_power_boost", e.detail.value)}
             ></rs-number-field>`
           : nothing
       }
@@ -1201,10 +1216,15 @@ export class RsDeviceSection extends LitElement {
     this._fireDeviceChanged(newDevices);
   }
 
-  private _onSetpointOffsetChange(entityId: string, value: number): void {
-    const celsius = Math.max(-10, Math.min(10, Math.round(value * 100) / 100));
+  private _onSetpointOffsetChange(
+    entityId: string,
+    field: "setpoint_offset" | "dynamic_power_boost",
+    value: number,
+  ): void {
+    const min = field === "dynamic_power_boost" ? 0 : -10;
+    const celsius = Math.max(min, Math.min(10, Math.round(value * 100) / 100));
     this._fireDeviceChanged(
-      this.devices.map((d) => (d.entity_id === entityId ? { ...d, setpoint_offset: celsius } : d)),
+      this.devices.map((d) => (d.entity_id === entityId ? { ...d, [field]: celsius } : d)),
     );
   }
 

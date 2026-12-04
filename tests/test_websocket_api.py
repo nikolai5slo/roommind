@@ -3295,6 +3295,20 @@ def test_target_minus_two_idle_action_is_accepted_only_for_trvs():
         schema({**message, "devices": [{**device, "type": "ac"}]})
 
 
+@pytest.mark.parametrize("value", [-0.5, 10.5, float("nan"), float("inf"), "not a number"])
+def test_dynamic_power_boost_rejects_invalid_values(value):
+    import voluptuous as vol
+
+    schema = websocket_save_room._ws_schema
+    device = {"entity_id": "climate.dev", "type": "trv", "setpoint_mode": "dynamic_offset"}
+    message = {"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]}
+    assert "dynamic_power_boost" not in schema(message)["devices"][0]
+    valid = schema({**message, "devices": [{**device, "dynamic_power_boost": "3.5"}]})
+    assert valid["devices"][0]["dynamic_power_boost"] == 3.5
+    with pytest.raises(vol.Invalid):
+        schema({**message, "devices": [{**device, "dynamic_power_boost": value}]})
+
+
 @pytest.mark.asyncio
 async def test_coil_dry_rejects_on_for_trv():
     """A TRV has no evaporator coil."""

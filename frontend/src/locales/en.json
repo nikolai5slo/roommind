@@ -180,6 +180,8 @@
   "devices.setpoint_mode_proportional": "Proportional",
   "devices.setpoint_mode_direct": "Direct",
   "devices.setpoint_mode_dynamic_offset": "Dynamic offset",
+  "devices.dynamic_power_boost": "Max power boost",
+  "devices.dynamic_power_boost_info": "Extra degrees added on top of the sensor correction at 100% requested heating power. At 50% the boost is half as large. Set to 0 to disable.",
   "devices.setpoint_offset_fallback": "Fallback offset",
   "devices.setpoint_offset_fallback_info": "While heating, RoomMind adjusts the TRV setpoint by the difference between its temperature and the room sensor. It uses this fixed offset if either reading is missing or stale.",
   "devices.setpoint_offset": "Setpoint offset",

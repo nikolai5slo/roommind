@@ -6,6 +6,7 @@ Pure utility module with NO dependencies on HA or other RoomMind modules.
 from __future__ import annotations
 
 import logging
+from math import isfinite
 from typing import Any, NamedTuple
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ SETPOINT_MODE_DYNAMIC_OFFSET = "dynamic_offset"
 SETPOINT_OFFSET_MIN = -10.0
 SETPOINT_OFFSET_MAX = 10.0
 SETPOINT_OFFSET_STEP = 0.5
+DYNAMIC_POWER_BOOST_MAX = 10.0
 
 # --- Coil dry (evaporator anti-odour run) ---
 # These live here, not in const.py, because get_coil_dry_config() resolves them
@@ -316,6 +318,17 @@ def uses_dynamic_offset(device: dict) -> bool:
         and device.get("type") == DEVICE_TYPE_TRV
         and not has_direct_valve(device)
     )
+
+
+def get_dynamic_power_boost(device: dict) -> float:
+    """Maximum setpoint boost (°C) at full requested power, or zero if disabled."""
+    if not uses_dynamic_offset(device):
+        return 0.0
+    try:
+        value = float(device.get("dynamic_power_boost", 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+    return min(DYNAMIC_POWER_BOOST_MAX, max(0.0, value)) if isfinite(value) else 0.0
 
 
 def _is_direct(device: dict) -> bool:

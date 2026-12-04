@@ -65,6 +65,7 @@ from ..utils.device_utils import (
     get_ac_eids,
     get_all_entity_ids,
     get_direct_setpoint_eids,
+    get_dynamic_power_boost,
     get_idle_action,
     get_setback_auto_off,
     get_setpoint_offset,
@@ -1573,8 +1574,10 @@ class MPCController:
         self._devices: list[dict] = room_config.get("devices", [])
         self._direct_eids: set[str] = get_direct_setpoint_eids(self._devices)
         self._direct_offsets: dict[str, float] = get_setpoint_offsets(self._devices)
-        self._dynamic_offset_eids = {
-            d["entity_id"] for d in self._devices if d.get("entity_id") and uses_dynamic_offset(d)
+        self._dynamic_power_boosts = {
+            d["entity_id"]: get_dynamic_power_boost(d)
+            for d in self._devices
+            if d.get("entity_id") and uses_dynamic_offset(d)
         }
         self._trv_offsets = trv_offsets
         self.dynamic_offset_active_eids: set[str] = set()
@@ -3349,10 +3352,11 @@ class MPCController:
             and tracker is not None
             and sensor
             and sensor != eid
-            and eid in self._dynamic_offset_eids
+            and eid in self._dynamic_power_boosts
         ):
             self.dynamic_offset_active_eids.add(eid)
-            offset = tracker.estimate(self.hass, eid, sensor, self._direct_offsets.get(eid, 0.0))
+            boost = self._dynamic_power_boosts[eid] * min(1.0, max(0.0, power_fraction))
+            offset = tracker.estimate(self.hass, eid, sensor, self._direct_offsets.get(eid, 0.0), power_boost=boost)
             target = effective_target if direct_target is None else direct_target
             ha_target = celsius_to_ha_temp(self.hass, target + offset.celsius)
         else:

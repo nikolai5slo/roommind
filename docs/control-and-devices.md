@@ -121,7 +121,9 @@ The offset is applied before the device limits (`min_temp`/`max_temp`) and the s
 
 Choose **Dynamic offset** in a TRV's **Setpoint mode** when the room has a separate temperature sensor and the TRV is not using direct valve control. While RoomMind calls for heat, it adds the smoothed difference between the TRV's reading and the room reading to the room target. For example, with a 21 °C target, a room reading of 20.5 °C and a TRV reading of 23 °C, the compensated setpoint is 23.5 °C before device rounding. The TRV's firmware still controls the valve; RoomMind does not write calibration or valve position.
 
-The offset is bounded to ±10 °C and sensor-driven offset changes are spaced at least five minutes apart during a heating run. The TRV's setpoint limits and rounding still apply. If either reading is unavailable or its entity hasn't reported for 30 minutes, the configured **Fallback offset** is used if RoomMind is still calling for heat. Normal idle, window pause, and shutdown behavior are unchanged.
+**Max power boost** (0–10 °C, default 0) adds extra degrees on top of the sensor correction, scaled by the heating power RoomMind requests for that TRV. A 3 °C max boost adds 1.5 °C at 50% requested power and 3 °C at 100%. The percentage is a heat request, not measured output or a valve position. When RoomMind uses on/off control, a full-power heating call adds the full boost.
+
+The combined offset is bounded to ±10 °C, and automatic changes due to sensor readings or requested power are spaced at least five minutes apart during a heating run. Target changes can still take effect immediately. The TRV's setpoint limits and rounding still apply. If either reading is unavailable or its entity hasn't reported for 30 minutes, RoomMind uses only the configured **Fallback offset** while calling for heat. Normal idle, window pause, and shutdown behavior are unchanged.
 
 ### Learned sensor offset (ACs)
 
