@@ -266,9 +266,24 @@ export class RsDeviceSettings extends LitElement {
               .min=${-10}
               .max=${10}
               @value-changed=${(e: CustomEvent<{ value: number }>) =>
-                this._onSetpointOffsetChange(e.detail.value)}
+                this._onSetpointOffsetChange("setpoint_offset", e.detail.value)}
             ></rs-number-field>`
-          : device.type === "ac"
+          : nothing
+      }
+      ${
+        mode === "dynamic_offset"
+          ? html`<rs-number-field
+              .hass=${this.hass}
+              kind="temperature-delta"
+              .label=${localize("devices.dynamic_power_boost", l)}
+              .info=${localize("devices.dynamic_power_boost_info", l)}
+              .value=${device.dynamic_power_boost ?? 0}
+              .min=${0}
+              .max=${10}
+              @value-changed=${(e: CustomEvent<{ value: number }>) =>
+                this._onSetpointOffsetChange("dynamic_power_boost", e.detail.value)}
+            ></rs-number-field>`
+          : mode === "proportional" && device.type === "ac"
             ? html`<rs-number-field
                 .hass=${this.hass}
                 kind="temperature-delta"
@@ -752,8 +767,12 @@ export class RsDeviceSettings extends LitElement {
     this._patch({ setpoint_mode: mode as DeviceConfig["setpoint_mode"] });
   }
 
-  private _onSetpointOffsetChange(value: number): void {
-    this._patch({ setpoint_offset: clamped(value, -10, 10) });
+  private _onSetpointOffsetChange(
+    field: "setpoint_offset" | "dynamic_power_boost",
+    value: number,
+  ): void {
+    const min = field === "dynamic_power_boost" ? 0 : -10;
+    this._patch({ [field]: clamped(value, min, 10) });
   }
 
   private _onMaxBoostChange(value: number | null): void {
