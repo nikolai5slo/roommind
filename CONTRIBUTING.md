@@ -4,6 +4,19 @@ Thanks for your interest in contributing! Here's how to get started.
 
 ## Development Setup
 
+### Nix / devenv
+
+From the repository root, install the Python and frontend test dependencies
+using the versions provided by `devenv`:
+
+```bash
+devenv shell -- roommind-dev-setup
+devenv shell -- .venv/bin/python -m pytest tests/ -q
+devenv shell -- npm --prefix frontend test
+```
+
+Run `roommind-dev-setup` again from the shell when dependency files change.
+
 ### Prerequisites
 
 - Python 3.14.2+ (what Home Assistant requires)
