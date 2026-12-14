@@ -4,7 +4,7 @@ import type { DeviceConfig, DeviceType, HomeAssistant } from "../types";
 import { localize } from "../utils/localize";
 import { getSelectValue } from "../utils/events";
 import { tempUnit, toDisplayDelta } from "../utils/temperature";
-import { canHeat, fanModeLabel, hasDirectValve } from "../utils/device-utils";
+import { canHeat, defaultSetbackOffset, fanModeLabel, hasDirectValve } from "../utils/device-utils";
 import { formatMinutes, formatNumber } from "../utils/format";
 import {
   HEAT_MEDIUMS,
@@ -22,8 +22,6 @@ import "./shared/rs-list-row";
 import "./shared/rs-number-field";
 import "./shared/rs-segmented";
 
-// Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
-const IDLE_SETBACK_OFFSET_C = 2;
 /** Range of the per-device setback distance, °C (websocket_api schema). */
 const SETBACK_OFFSET_MIN = 0;
 const SETBACK_OFFSET_MAX = 10;
@@ -57,9 +55,7 @@ function typePatch(type: DeviceType, device: DeviceConfig): Partial<DeviceConfig
       type,
       ...NO_VALVE,
       ...(device.setpoint_mode === "dynamic_offset" ? { setpoint_mode: "direct" as const } : {}),
-      ...(device.idle_action === "low" || device.idle_action === "target_minus_2"
-        ? { idle_action: "off" as const }
-        : {}),
+      ...(device.idle_action === "low" ? { idle_action: "off" as const } : {}),
     };
   return {
     type,
@@ -303,12 +299,6 @@ export class RsDeviceSettings extends LitElement {
     </div>`;
   }
 
-  private _targetMinusIdleLabel(): string {
-    return localize("devices.idle_action_target_minus_2", this.hass.language, {
-      delta: `${formatNumber(toDisplayDelta(IDLE_SETBACK_OFFSET_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
-    });
-  }
-
   private _renderIdleGroup() {
     const l = this.hass.language;
     const device = this.device;
@@ -318,15 +308,13 @@ export class RsDeviceSettings extends LitElement {
     const hvacModes = (st?.attributes?.hvac_modes ?? []) as string[];
     const fanModes = (st?.attributes?.fan_modes ?? []) as string[];
     const idle: IdleAction = device.idle_action ?? "off";
+    const setbackDefault = defaultSetbackOffset(device, this.hasSensor);
     const option = (value: IdleAction) => ({
       value,
-      label:
-        value === "target_minus_2"
-          ? this._targetMinusIdleLabel()
-          : localize(`devices.idle_action_${value}`, l),
+      label: localize(`devices.idle_action_${value}`, l),
     });
     const options = isTrv
-      ? [option("off"), option("low"), option("setback"), option("target_minus_2")]
+      ? [option("off"), option("low"), option("setback")]
       : [
           option("off"),
           ...(hvacModes.includes("fan_only") ? [option("fan_only")] : []),
@@ -384,7 +372,7 @@ export class RsDeviceSettings extends LitElement {
               allow-empty
               .label=${localize("devices.setback_offset", l)}
               .info=${localize("devices.setback_offset_info", l, {
-                delta: `${formatNumber(toDisplayDelta(this._autoSetbackOffset(), this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+                delta: `${formatNumber(toDisplayDelta(setbackDefault, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
               })}
               .value=${device.setback_offset ?? null}
               .min=${SETBACK_OFFSET_MIN}
@@ -741,13 +729,6 @@ export class RsDeviceSettings extends LitElement {
       idle_action: value as IdleAction,
       ...(value === "fan_only" && !this.device.idle_fan_mode ? { idle_fan_mode: "low" } : {}),
     });
-  }
-
-  /** Setback distance without an own value, as the backend picks it (device_utils.get_setback_offset). */
-  private _autoSetbackOffset(): number {
-    const { device } = this;
-    const direct = device.setpoint_mode === "direct" && !hasDirectValve(device);
-    return device.type === "trv" && direct && this.hasSensor ? 0 : IDLE_SETBACK_OFFSET_C;
   }
 
   /** Emptied: the key goes, so an older release still accepts the device on save. */

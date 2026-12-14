@@ -27,7 +27,6 @@ IDLE_ACTION_FAN_ONLY = "fan_only"
 DEFAULT_IDLE_FAN_MODE = "low"
 IDLE_ACTION_SETBACK = "setback"
 IDLE_ACTION_LOW = "low"
-IDLE_ACTION_TARGET_MINUS_2 = "target_minus_2"
 DEFAULT_IDLE_SETBACK_OFFSET = 2.0
 # Per-device setback distance (°C, D490/D594): 0 keeps the target, the device then
 # regulates on its own sensor while RoomMind idles.

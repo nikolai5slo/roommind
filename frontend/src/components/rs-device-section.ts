@@ -11,7 +11,7 @@ import type {
 import { getEntitiesForArea } from "../utils/room-state";
 import { localize } from "../utils/localize";
 import { openEntityInfo } from "../utils/events";
-import { tempUnit, toDisplayDelta } from "../utils/temperature";
+import { tempUnit } from "../utils/temperature";
 import { hasDirectValve, heatsRoom, resolveHeatingSystemType } from "../utils/device-utils";
 import { formatNumber } from "../utils/format";
 import {
@@ -32,9 +32,6 @@ import "./shared/rs-confirm-dialog";
 import "./shared/rs-info-icon";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
-
-// Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
-const IDLE_SETBACK_OFFSET_C = 2;
 
 /** Below this own width the dialog shows the device list and one device's settings in turn. */
 const NARROW_PX = 600;
@@ -379,8 +376,6 @@ export class RsDeviceSection extends LitElement {
       );
     } else if (device.idle_action === "low") {
       parts.push(localize("devices.idle_action_low", l));
-    } else if (device.idle_action === "target_minus_2") {
-      parts.push(this._targetMinusIdleLabel());
     } else if (device.idle_action === "setback") {
       parts.push(localize("devices.idle_action_setback", l));
     }
@@ -401,12 +396,6 @@ export class RsDeviceSection extends LitElement {
       parts.push(localize("devices.valve_protection_excluded", l));
     }
     return parts.join(" · ");
-  }
-
-  private _targetMinusIdleLabel(): string {
-    return localize("devices.idle_action_target_minus_2", this.hass.language, {
-      delta: `${formatNumber(toDisplayDelta(IDLE_SETBACK_OFFSET_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
-    });
   }
 
   private _renderViewRow(device: DeviceConfig) {

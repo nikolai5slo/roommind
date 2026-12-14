@@ -1,9 +1,31 @@
 import { describe, expect, test } from "vitest";
 import type { DeviceConfig, HomeAssistant } from "../types";
-import { deviceAbilities, hasDirectValve, modeFits } from "./device-utils";
+import { defaultSetbackOffset, deviceAbilities, hasDirectValve, modeFits } from "./device-utils";
 
 const ac = (entity_id: string) => ({ entity_id, type: "ac", role: "auto" }) as DeviceConfig;
 const trv = (entity_id: string) => ({ entity_id, type: "trv", role: "auto" }) as DeviceConfig;
+
+describe("defaultSetbackOffset", () => {
+  test.each(["direct", "dynamic_offset"] as const)(
+    "uses 0 °C for a %s TRV with a room sensor",
+    (mode) => {
+      const device = { ...trv("climate.trv"), setpoint_mode: mode };
+      expect(defaultSetbackOffset(device, true)).toBe(0);
+      expect(defaultSetbackOffset(device, false)).toBe(2);
+      expect(
+        defaultSetbackOffset(
+          { ...device, valve_opening_entity: "number.valve", valve_closing_mode: "single" },
+          true,
+        ),
+      ).toBe(2);
+    },
+  );
+
+  test("uses 2 °C for proportional TRVs and ACs", () => {
+    expect(defaultSetbackOffset({ ...trv("climate.trv"), setpoint_mode: "proportional" }, true)).toBe(2);
+    expect(defaultSetbackOffset({ ...ac("climate.ac"), setpoint_mode: "direct" }, true)).toBe(2);
+  });
+});
 
 function hassWith(modes: Record<string, string[] | undefined>): Pick<HomeAssistant, "states"> {
   const states: Record<string, unknown> = {};

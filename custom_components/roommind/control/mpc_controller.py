@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
@@ -74,7 +74,6 @@ from ..utils.device_utils import (
     IDLE_ACTION_LOW,
     IDLE_ACTION_OFF,
     IDLE_ACTION_SETBACK,
-    IDLE_ACTION_TARGET_MINUS_2,
     ValveEntities,
     get_ac_eids,
     get_all_entity_ids,
@@ -878,6 +877,7 @@ async def async_idle_device(
     window_open: bool = False,
     room_running: bool = False,
     resumed: ResumedMode | None = None,
+    dynamic_setback: Callable[[str, State], tuple[float, float | None] | None] | None = None,
 ) -> bool:
     """Idle a climate device per its configured idle_action.
 
@@ -885,7 +885,6 @@ async def async_idle_device(
     "fan_only" -> hvac_mode=fan_only + set_fan_mode(idle_fan_mode)
     "setback"  -> keep current hvac_mode, shift target by the device's setback offset
     "low"      -> lower setpoint to device min_temp, never send set_hvac_mode(off)
-    "target_minus_2" -> normal room idle only (handled by the controller); off here
     Falls back to off when the configured action is not applicable; a setback first
     waits a while for a device that is ``unknown`` after a start.
     Returns True when the device is held at its setback target (#509).
@@ -1004,6 +1003,16 @@ async def async_idle_device(
         # Direct devices keep their sensor offset (#369), but only where the active
         # path applies it too (Full Control).
         sensor_offset = get_setpoint_offset(devices, entity_id) if use_setpoint_offset else 0.0
+        ceiling_ha = None
+        if (
+            use_setpoint_offset
+            and dynamic_setback is not None
+            and state is not None
+            and side_hvac == "heat"
+            and targets.heat is not None
+        ):
+            if (compensation := dynamic_setback(entity_id, state)) is not None:
+                sensor_offset, ceiling_ha = compensation
         offset = get_setback_offset(device, external_sensor=use_setpoint_offset)
         if window_open or room_running:
             offset = max(offset, DEFAULT_IDLE_SETBACK_OFFSET)
@@ -1044,6 +1053,15 @@ async def async_idle_device(
             if max_t is not None:
                 ha_t = min(ha_t, float(max_t))
 
+        # Round before applying the transition ceiling so snapping cannot raise it.
+        if ceiling_ha is not None and ha_t > ceiling_ha:
+            capped = math.floor((ceiling_ha + 1e-6) / step) * step if step is not None else ceiling_ha
+            if min_t is not None:
+                capped = max(capped, float(min_t))
+            if capped > ceiling_ha + 1e-6:
+                await async_turn_off_climate(hass, entity_id, area_id=area_id, fallback_setpoint=fallback_temp)
+                return False
+            ha_t = capped
         probe_start = ha_t
         min_step = 1.0 if hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT else 0.5
         probe_step = max(step, min_step) if step else _learned_setback_step(hass, step_attrs)
@@ -2121,6 +2139,8 @@ class MPCController:
         }
         self._trv_offsets = trv_offsets
         self.dynamic_offset_active_eids: set[str] = set()
+        self.dynamic_offset_setback_eids: set[str] = set()
+        self._idle_device = partial(async_idle_device, dynamic_setback=self._dynamic_setback)
         self._valve_entities: dict[str, ValveEntities] = get_valve_entities(self._devices)
         self.climate_mode: str = room_config.get("climate_mode", "auto")
         self.outdoor_temp = outdoor_temp
@@ -2189,7 +2209,6 @@ class MPCController:
         # A device serving several rooms (#276): lowest heating / highest cooling setpoint (°C) that
         # keeps its thermostat running although its own room is satisfied, see run_shared()
         self._setpoint_bound: float | None = None
-        self.idle_heating_eids: set[str] = set()
         # Per device, the hvac modes its uniform-mode compressor group rules out (#533, set by async_apply)
         self._conflicting_modes: dict[str, frozenset[str]] = {}
 
@@ -3030,10 +3049,10 @@ class MPCController:
         self._idle_targets = targets
         self._force_off = force_off
         self.dynamic_offset_active_eids.clear()
+        self.dynamic_offset_setback_eids.clear()
         self._conflicting_modes = compressor_conflicting_modes or {}
         _group_modes = compressor_group_modes or {}
         self.setback_eids = []
-        self.idle_heating_eids.clear()
         for eid in self.thermostats + self.acs:
             if eid not in _forced_on and eid not in shared_eids:
                 _overshoot_sent.discard(eid)
@@ -3097,7 +3116,7 @@ class MPCController:
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
                 if eid in _forced_off:
-                    await async_idle_device(
+                    await self._idle_device(
                         self.hass,
                         eid,
                         self._devices,
@@ -3125,7 +3144,7 @@ class MPCController:
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
                 if eid in _forced_off:
-                    await async_idle_device(
+                    await self._idle_device(
                         self.hass,
                         eid,
                         self._devices,
@@ -3275,7 +3294,7 @@ class MPCController:
                         await self._async_hold_retarget(cmd.entity_id, targets, current_temp)
                     continue
                 if cmd.entity_id in _forced_off and cmd.active:
-                    await async_idle_device(
+                    await self._idle_device(
                         self.hass,
                         cmd.entity_id,
                         self._devices,
@@ -3348,7 +3367,7 @@ class MPCController:
                         # (e.g. 19.3 -> 19.5) could nudge the valve open on
                         # sensor fluctuation, causing a mechanical twitch
                         # and unnecessary heat demand. (#168)
-                        await async_idle_device(
+                        await self._idle_device(
                             self.hass,
                             cmd.entity_id,
                             self._devices,
@@ -3385,7 +3404,7 @@ class MPCController:
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
                 if eid in _forced_off:
-                    await async_idle_device(
+                    await self._idle_device(
                         self.hass,
                         eid,
                         self._devices,
@@ -3424,7 +3443,7 @@ class MPCController:
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
                 if eid in _forced_off:
-                    await async_idle_device(
+                    await self._idle_device(
                         self.hass,
                         eid,
                         self._devices,
@@ -3478,7 +3497,7 @@ class MPCController:
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
                 if eid in _forced_off:
-                    await async_idle_device(
+                    await self._idle_device(
                         self.hass,
                         eid,
                         self._devices,
@@ -3509,7 +3528,7 @@ class MPCController:
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
                 if eid in _forced_off:
-                    await async_idle_device(
+                    await self._idle_device(
                         self.hass,
                         eid,
                         self._devices,
@@ -3540,18 +3559,7 @@ class MPCController:
                     if not await self._async_hold_valve(eid, targets):
                         await self._async_hold_retarget(eid, targets, current_temp)
                     continue
-                if (
-                    can_heat
-                    and not force_off
-                    and not window_open
-                    and eid not in no_heat
-                    and eid not in _forced_off
-                    and (not self.has_external_sensor or current_temp is not None)
-                    and await self._async_idle_heat_setback(eid, targets.heat)
-                ):
-                    await self._async_release_valve(eid)
-                    continue
-                if await async_idle_device(
+                if await self._idle_device(
                     self.hass,
                     eid,
                     self._devices,
@@ -3567,32 +3575,21 @@ class MPCController:
                     self.setback_eids.append(eid)
                 await self._async_release_valve(eid)
 
-    async def _async_idle_heat_setback(self, eid: str, heat_target: float | None) -> bool:
-        """Keep an already-heating TRV at a reduced room target during normal idle."""
-        if (
-            heat_target is None
-            or eid not in self.thermostats
-            or get_idle_action(self._devices, eid)[0] != IDLE_ACTION_TARGET_MINUS_2
-            or "heat" in self._group_conflicts(eid)
-        ):
-            return False
-        state = self.hass.states.get(eid)
-        if state is None or state.state != "heat":
-            return False
-        self.idle_heating_eids.add(eid)
-        idle_target = celsius_to_ha_temp(self.hass, heat_target - DEFAULT_IDLE_SETBACK_OFFSET)
-        min_temp = state.attributes.get("min_temp")
-        if min_temp is not None:
-            try:
-                idle_target = max(idle_target, float(min_temp))
-            except (TypeError, ValueError):
-                pass
-        await self._call(
-            "set_temperature",
-            {"entity_id": eid, "temperature": idle_target},
-            temp_intent="heat",
-        )
-        return True
+    def _dynamic_setback(self, eid: str, state: State) -> tuple[float, float | None] | None:
+        tracker = self._trv_offsets
+        sensor = self.room_config.get("temperature_sensor")
+        if tracker is None or not sensor or sensor == eid or eid not in self._dynamic_power_boosts:
+            return None
+
+        # A just-sent heating setpoint may not have been reported by the TRV yet.
+        # The command cache contains the actual rounded/limited value, not the request.
+        previous = _cached_command(eid, "set_temperature") if tracker.applied(eid, sensor) is not None else None
+        values = _controlled_setpoints(previous or {}, "heat") or _controlled_setpoints(state.attributes, "heat")
+        ceiling = next(iter(values.values()), None)
+        if ceiling is not None and not math.isfinite(ceiling):
+            ceiling = None
+        self.dynamic_offset_setback_eids.add(eid)
+        return tracker.estimate_setback(self.hass, eid, sensor, self._direct_offsets.get(eid, 0.0), ceiling)
 
     def setback_display(self) -> dict[str, Any] | None:
         """Devices held at their setback target, and the earliest time they switch off (#509).
@@ -3629,7 +3626,7 @@ class MPCController:
         Its idle action applies, so a fan_only unit does not toggle with every run;
         a setback would keep a unit left in heat heating, so it ends in off.
         """
-        await async_idle_device(
+        await self._idle_device(
             self.hass,
             eid,
             self._devices,
@@ -4223,7 +4220,7 @@ class MPCController:
 
         # Delegate "turn off" to fallback-aware helper (handles heat-only TRVs)
         if service == "set_hvac_mode" and data.get("hvac_mode") == "off" and eid:
-            await async_idle_device(
+            await self._idle_device(
                 self.hass,
                 eid,
                 self._devices,
