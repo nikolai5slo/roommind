@@ -46,6 +46,9 @@ class _Reading:
     filtered: float = 0.0
     applied: TRVOffset | None = None
     applied_at: float = 0.0
+    setback_offset: TRVOffset | None = None
+    setback_at: float = 0.0
+    setback_ceiling_ha: float | None = None
 
 
 class TRVOffsetTracker:
@@ -59,12 +62,44 @@ class TRVOffsetTracker:
     def estimate(
         self, hass: HomeAssistant, eid: str, room_sensor: str, fallback: float, *, power_boost: float = 0.0
     ) -> TRVOffset:
+        record = self._record(eid, room_sensor)
+        record.setback_offset = None
+        record.setback_ceiling_ha = None
+        return self._estimate(hass, eid, record, fallback, power_boost, record.applied, record.applied_at)
+
+    def estimate_setback(
+        self, hass: HomeAssistant, eid: str, room_sensor: str, fallback: float, ceiling_ha: float | None
+    ) -> tuple[float, float | None]:
+        """Use sensor bias only, holding the entry ceiling until active heating resumes."""
+        record = self._record(eid, room_sensor)
+        if record.setback_offset is None:
+            record.setback_ceiling_ha = ceiling_ha
+        record.applied = None
+        value = self._estimate(hass, eid, record, fallback, 0.0, record.setback_offset, record.setback_at)
+        if value != record.setback_offset:
+            record.setback_offset = value
+            record.setback_at = self._now()
+        return value.celsius, record.setback_ceiling_ha
+
+    def _record(self, eid: str, room_sensor: str) -> _Reading:
         record = self._readings.get(eid)
         if record is None or record.room_sensor != room_sensor:
             record = self._readings[eid] = _Reading(room_sensor)
+        return record
+
+    def _estimate(
+        self,
+        hass: HomeAssistant,
+        eid: str,
+        record: _Reading,
+        fallback: float,
+        power_boost: float,
+        applied: TRVOffset | None,
+        applied_at: float,
+    ) -> TRVOffset:
         now = self._utcnow()
         device = _read_temperature(hass, eid, now)
-        room = _read_temperature(hass, room_sensor, now)
+        room = _read_temperature(hass, record.room_sensor, now)
         if device is None or room is None:
             record.pair = None
             return TRVOffset(fallback, fallback=True)
@@ -79,12 +114,8 @@ class TRVOffsetTracker:
             record.pair = pair
 
         # Dwell only the offset, not the target: schedule changes and overrides still apply immediately.
-        if (
-            record.applied is not None
-            and not record.applied.fallback
-            and self._now() - record.applied_at < _OFFSET_DWELL_SECONDS
-        ):
-            return record.applied
+        if applied is not None and not applied.fallback and self._now() - applied_at < _OFFSET_DWELL_SECONDS:
+            return applied
         total = max(SETPOINT_OFFSET_MIN, min(SETPOINT_OFFSET_MAX, record.filtered + power_boost))
         return TRVOffset(round(total, 2))
 

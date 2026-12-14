@@ -111,7 +111,11 @@ async def test_dynamic_power_boost_scales_and_respects_dwell_and_fallback(orches
     room = make_room(thermostats=[TRV], climate_mode="heat_only")
     room["temperature_sensor"] = SENSOR
     room["devices"][0].update(
-        setpoint_mode="dynamic_offset", dynamic_power_boost=3.0, setpoint_offset=-1.0, idle_action="target_minus_2"
+        setpoint_mode="dynamic_offset",
+        dynamic_power_boost=3.0,
+        setpoint_offset=-1.0,
+        idle_action="setback",
+        setback_offset=2.0,
     )
     controller = MPCController(hass, room, model_manager=RoomModelManager(), trv_offsets=tracker)
     targets = TargetTemps(heat=21.0, cool=None)
@@ -143,14 +147,14 @@ async def test_dynamic_power_boost_scales_and_respects_dwell_and_fallback(orches
     seconds = 600.0
     states[TRV] = _device(22.0, temperature=26.0, maximum=25.0)
     await heat(1.0)
-    assert _sent(hass)[-1] == 25.0
-    states[TRV] = _device(None, temperature=25.0)
+    assert _sent(hass)[-1] == 24.5  # The device-limit guard leaves one setpoint step below max.
+    states[TRV] = _device(None, temperature=24.5, maximum=25.0)
     await heat(1.0)
     assert _sent(hass)[-1] == 20.0
     assert tracker.applied(TRV, SENSOR) == TRVOffset(-1.0, fallback=True)
 
     await controller.async_apply(MODE_IDLE, targets, current_temp=21.0)
-    assert _sent(hass)[-1] == 19.0
+    assert _sent(hass)[-1] == 18.0
 
 
 def test_tracker_converts_units_rejects_nonfinite_and_bounds_offset():
@@ -165,75 +169,52 @@ def test_tracker_converts_units_rejects_nonfinite_and_bounds_offset():
     assert tracker.estimate(hass, TRV, SENSOR, 0.0, power_boost=3.0) == TRVOffset(10.0)
 
 
-@pytest.mark.parametrize(
-    ("heat_target", "apply_kwargs", "expected"),
-    [
-        (21.0, {}, 19.0),
-        (21.2, {}, 19.0),
-        (6.0, {}, 5.0),
-        (21.0, {"force_off": True}, None),
-        (21.0, {"window_open": True}, None),
-        (21.0, {"compressor_forced_off": {TRV}}, None),
-        (21.0, {"current_temp": None}, None),
-        (None, {}, None),
-    ],
-)
+@pytest.mark.parametrize("parked", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
 @pytest.mark.asyncio
-async def test_target_minus_two_idle_action(heat_target, apply_kwargs, expected):
-    from custom_components.roommind.control.mpc_controller import clear_command_cache
-
-    clear_command_cache()
+async def test_dynamic_setback_uses_sensor_bias_without_boost_and_never_raises_active_setpoint(parked, missing):
     hass = build_hass()
-    hass.states.get = {TRV: _device(23.0, temperature=22.0)}.get
+    states = {TRV: _device(18.0, temperature=24.0), SENSOR: State(SENSOR, "20.0", last_reported=NOW)}
+    hass.states.get = states.get
+    tracker = TRVOffsetTracker(lambda: 0.0, lambda: NOW)
     room = make_room(thermostats=[TRV], climate_mode="heat_only")
-    room["devices"][0].update(setpoint_mode="dynamic_offset", setpoint_offset=3.0, idle_action="target_minus_2")
-    controller = MPCController(hass, room, model_manager=RoomModelManager())
-
-    await controller.async_apply(
-        MODE_IDLE, TargetTemps(heat=heat_target, cool=None), **{"current_temp": 21.0, **apply_kwargs}
+    room["temperature_sensor"] = SENSOR
+    room["devices"][0].update(
+        setpoint_mode="dynamic_offset",
+        dynamic_power_boost=1.0,
+        setpoint_offset=3.0,
+        idle_action="setback",
+        setback_offset=2.0,
     )
+    targets = TargetTemps(heat=21.0, cool=None)
 
-    turned_off = any(
-        c.args[1] == "set_hvac_mode" and c.args[2].get("hvac_mode") == "off"
-        for c in hass.services.async_call.call_args_list
+    def controller():
+        return MPCController(hass, room, model_manager=RoomModelManager(), trv_offsets=tracker)
+
+    await controller().async_apply(MODE_HEATING, targets, current_temp=20.0)
+    assert _sent(hass) == [20.0]
+    if missing:
+        # The TRV hasn't echoed the heating command yet. Its +3 fallback would send 22 °C.
+        states[TRV] = _device(None, temperature=24.0)
+    plan = (
+        HeatSourcePlan([DeviceCommand(TRV, "primary", "thermostat", False, 0.0, "test")], "secondary", "test")
+        if parked
+        else None
     )
-    if expected is None:
-        assert turned_off
-        assert 19.0 not in _sent(hass)
-    else:
-        assert not turned_off
-        assert _sent(hass) == [expected]
+    mode = MODE_HEATING if parked else MODE_IDLE
+    expected = 20.0 if missing else 17.0
+    ctrl = controller()
+    await ctrl.async_apply(mode, targets, current_temp=21.0, heat_source_plan=plan)
+    # With missing data the capped value equals the cached heating command;
+    # upstream Setback does not send the same command twice.
+    assert _sent(hass) == ([20.0] if missing else [20.0, expected])
+    assert ctrl.dynamic_offset_setback_eids == {TRV}
+    assert tracker.applied(TRV, SENSOR) is None
 
-
-@pytest.mark.asyncio
-async def test_target_minus_two_preserves_cooling_side_of_range():
-    hass = build_hass()
-    trv = _device(21.0)
-    attrs = {**trv.attributes, "target_temp_low": 21.0, "target_temp_high": 25.0}
-    del attrs["temperature"]
-    hass.states.get = {TRV: State(TRV, "heat", attrs)}.get
-    room = make_room(thermostats=[TRV], climate_mode="heat_only")
-    room["devices"][0]["idle_action"] = "target_minus_2"
-    controller = MPCController(hass, room, model_manager=RoomModelManager())
-
-    await controller.async_apply(MODE_IDLE, TargetTemps(heat=21.0, cool=None), current_temp=21.0)
-
-    assert [c.args[1:3] for c in hass.services.async_call.call_args_list] == [
-        ("set_temperature", {"entity_id": TRV, "target_temp_low": 19.0, "target_temp_high": 25.0})
-    ]
-
-
-@pytest.mark.asyncio
-async def test_target_minus_two_clamps_to_device_minimum():
-    hass = build_hass()
-    trv = _device(23.0, temperature=22.0)
-    hass.states.get = {
-        TRV: State(TRV, trv.state, {**trv.attributes, "min_temp": 6.0}),
-    }.get
-    room = make_room(thermostats=[TRV], climate_mode="heat_only")
-    room["devices"][0]["idle_action"] = "target_minus_2"
-    controller = MPCController(hass, room, model_manager=RoomModelManager())
-
-    await controller.async_apply(MODE_IDLE, TargetTemps(heat=7.0, cool=None), current_temp=7.0)
-
-    assert _sent(hass) == [6.0]
+    # Keep the transition ceiling across updates even if the device reports higher.
+    states[TRV] = _device(None if missing else 18.0, temperature=26.0)
+    ctrl = controller()
+    before = len(_sent(hass))
+    await ctrl.async_apply(mode, targets, current_temp=21.0, heat_source_plan=plan)
+    assert all(value <= expected for value in _sent(hass)[before:])
+    assert ctrl.dynamic_offset_setback_eids == {TRV}

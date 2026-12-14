@@ -3322,17 +3322,6 @@ def test_dynamic_offset_mode_is_accepted_only_for_trvs():
         schema({**message, "devices": [{**device, "type": "ac"}]})
 
 
-def test_target_minus_two_idle_action_is_accepted_only_for_trvs():
-    import voluptuous as vol
-
-    schema = websocket_save_room._ws_schema
-    device = {"entity_id": "climate.dev", "type": "trv", "idle_action": "target_minus_2"}
-    message = {"type": "roommind/rooms/save", "id": 1, "area_id": "lr", "devices": [device]}
-    assert schema(message)["devices"][0]["idle_action"] == "target_minus_2"
-    with pytest.raises(vol.Invalid, match="only supported for TRVs"):
-        schema({**message, "devices": [{**device, "type": "ac"}]})
-
-
 @pytest.mark.parametrize("value", [-0.5, 10.5, float("nan"), float("inf"), "not a number"])
 def test_dynamic_power_boost_rejects_invalid_values(value):
     import voluptuous as vol

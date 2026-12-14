@@ -109,3 +109,9 @@ export function hasDirectValve(device: DeviceConfig): boolean {
     (!!device.valve_closing_entity || device.valve_closing_mode === "single")
   );
 }
+
+/** Default setback distance in °C, matching backend get_setback_offset. */
+export function defaultSetbackOffset(device: DeviceConfig, hasRoomSensor: boolean): number {
+  const direct = device.setpoint_mode === "direct" || device.setpoint_mode === "dynamic_offset";
+  return device.type === "trv" && direct && hasRoomSensor && !hasDirectValve(device) ? 0 : 2;
+}

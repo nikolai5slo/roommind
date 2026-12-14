@@ -5,7 +5,12 @@ import { getEntitiesForArea } from "../utils/room-state";
 import { localize } from "../utils/localize";
 import { getSelectValue, openEntityInfo } from "../utils/events";
 import { tempUnit, toDisplayDelta } from "../utils/temperature";
-import { fanModeLabel, hasDirectValve, resolveHeatingSystemType } from "../utils/device-utils";
+import {
+  defaultSetbackOffset,
+  fanModeLabel,
+  hasDirectValve,
+  resolveHeatingSystemType,
+} from "../utils/device-utils";
 import { formatMinutes, formatNumber } from "../utils/format";
 import { tokens } from "../styles/tokens";
 import { inputStyles } from "../styles/input-styles";
@@ -18,8 +23,6 @@ import "./shared/rs-info-icon";
 import "./shared/rs-list-row";
 import "./shared/rs-segmented";
 
-// Mirrors DEFAULT_IDLE_SETBACK_OFFSET in utils/device_utils.py.
-const IDLE_SETBACK_OFFSET_C = 2;
 /** Range of the per-device setback distance, °C (websocket_api schema). */
 const SETBACK_OFFSET_MIN = 0;
 const SETBACK_OFFSET_MAX = 10;
@@ -309,8 +312,6 @@ export class RsDeviceSection extends LitElement {
       );
     } else if (device.idle_action === "low") {
       parts.push(localize("devices.idle_action_low", l));
-    } else if (device.idle_action === "target_minus_2") {
-      parts.push(this._targetMinusIdleLabel());
     } else if (device.idle_action === "setback") {
       parts.push(localize("devices.idle_action_setback", l));
     }
@@ -708,12 +709,6 @@ export class RsDeviceSection extends LitElement {
     </div>`;
   }
 
-  private _targetMinusIdleLabel(): string {
-    return localize("devices.idle_action_target_minus_2", this.hass.language, {
-      delta: `${formatNumber(toDisplayDelta(IDLE_SETBACK_OFFSET_C, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
-    });
-  }
-
   private _renderIdleGroup(device: DeviceConfig) {
     const l = this.hass.language;
     const id = device.entity_id;
@@ -722,15 +717,13 @@ export class RsDeviceSection extends LitElement {
     const hvacModes = (st?.attributes?.hvac_modes ?? []) as string[];
     const fanModes = (st?.attributes?.fan_modes ?? []) as string[];
     const idle: IdleAction = device.idle_action ?? "off";
+    const setbackDefault = defaultSetbackOffset(device, !!this.selectedTempSensor);
     const option = (value: IdleAction) => ({
       value,
-      label:
-        value === "target_minus_2"
-          ? this._targetMinusIdleLabel()
-          : localize(`devices.idle_action_${value}`, l),
+      label: localize(`devices.idle_action_${value}`, l),
     });
     const options = isTrv
-      ? [option("off"), option("low"), option("setback"), option("target_minus_2")]
+      ? [option("off"), option("low"), option("setback")]
       : [
           option("off"),
           ...(hvacModes.includes("fan_only") ? [option("fan_only")] : []),
@@ -788,7 +781,7 @@ export class RsDeviceSection extends LitElement {
               allow-empty
               .label=${localize("devices.setback_offset", l)}
               .info=${localize("devices.setback_offset_info", l, {
-                delta: `${formatNumber(toDisplayDelta(this._autoSetbackOffset(device), this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
+                delta: `${formatNumber(toDisplayDelta(setbackDefault, this.hass), this.hass)}\u00a0${tempUnit(this.hass)}`,
               })}
               .value=${device.setback_offset ?? null}
               .min=${SETBACK_OFFSET_MIN}
@@ -1181,12 +1174,9 @@ export class RsDeviceSection extends LitElement {
       if (deviceType === "ac" && updated.setpoint_mode === "dynamic_offset") {
         updated.setpoint_mode = "direct";
       }
-      // Low setpoint and target minus 2 are TRV-only.
+      // idle_action="low" is TRV-only; the backend schema rejects it for ACs.
       // Reset when switching to AC so the next save does not fail.
-      if (
-        deviceType === "ac" &&
-        (updated.idle_action === "low" || updated.idle_action === "target_minus_2")
-      ) {
+      if (deviceType === "ac" && updated.idle_action === "low") {
         updated.idle_action = "off";
       }
       // coil_dry="on" is AC-only (no evaporator coil on a TRV); the backend
@@ -1219,19 +1209,13 @@ export class RsDeviceSection extends LitElement {
   private _onIdleActionChange(entityId: string, idleAction: string): void {
     const newDevices = this.devices.map((d) => {
       if (d.entity_id !== entityId) return d;
-      const updated = { ...d, idle_action: idleAction as IdleAction };
+      const updated = { ...d, idle_action: idleAction as "off" | "fan_only" | "setback" | "low" };
       if (idleAction === "fan_only" && !d.idle_fan_mode) {
         updated.idle_fan_mode = "low";
       }
       return updated;
     });
     this._fireDeviceChanged(newDevices);
-  }
-
-  /** Setback distance without an own value, as the backend picks it (device_utils.get_setback_offset). */
-  private _autoSetbackOffset(device: DeviceConfig): number {
-    const direct = device.setpoint_mode === "direct" && !hasDirectValve(device);
-    return device.type === "trv" && direct && this.selectedTempSensor ? 0 : IDLE_SETBACK_OFFSET_C;
   }
 
   private _onSetbackOffsetChange(entityId: string, value: number | null): void {
