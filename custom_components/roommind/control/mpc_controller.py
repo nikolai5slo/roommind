@@ -3717,6 +3717,16 @@ class MPCController:
 
     def _hold_setpoint_ha(self, eid: str, target: float, intent: str) -> float:
         """HA-unit setpoint for a held device: direct target (+offset) or the room target in the device's frame."""
+        if (
+            intent == "heat"
+            and self.has_external_sensor
+            and self._trv_offsets is not None
+            and eid in self._dynamic_power_boosts
+            and (sensor := self.room_config.get("temperature_sensor"))
+            and sensor != eid
+            and (applied := self._trv_offsets.applied(eid, sensor)) is not None
+        ):
+            return celsius_to_ha_temp(self.hass, target + applied.celsius)
         direct = self._direct_setpoint_ha(eid, target)
         return direct if direct is not None else celsius_to_ha_temp(self.hass, target + self._head_offset(eid, intent))
 
@@ -3746,6 +3756,8 @@ class MPCController:
         hvac = state.state if state else None
         if state is None or hvac not in ("heat", "cool", "heat_cool", "auto"):
             return
+        if self.has_external_sensor and self._trv_offsets is not None and eid in self._dynamic_power_boosts:
+            self.dynamic_offset_active_eids.add(eid)
         previous = _active_targets.get(eid)
         if previous is None:
             # Nothing remembered (reload in the middle of the hold): the current targets become the

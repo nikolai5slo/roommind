@@ -1567,7 +1567,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                 continue
             offset = get_setpoint_offset(devices, eid) if full_control else 0.0
             if full_control and uses_dynamic_offset(device):
-                applied = self._trv_offsets.applied(eid, room["temperature_sensor"])
+                applied = self._trv_offsets.current_offset(eid, room["temperature_sensor"])
                 if applied is not None:
                     offset = applied.celsius
             for attr, (before, after) in changes.items():
@@ -2631,7 +2631,11 @@ class RoomMindCoordinator(DataUpdateCoordinator):
         )
 
         for eid in all_device_eids:
-            if eid not in controller.dynamic_offset_active_eids and eid not in controller.dynamic_offset_setback_eids:
+            if (
+                eid not in controller.dynamic_offset_active_eids
+                and eid not in controller.dynamic_offset_setback_eids
+                and eid not in compressor_forced_on
+            ):
                 self._trv_offsets.forget(eid)
 
         room_state = self._build_room_state_dict(

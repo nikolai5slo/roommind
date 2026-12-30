@@ -129,6 +129,13 @@ class TRVOffsetTracker:
         record = self._readings.get(eid)
         return record.applied if record is not None and record.room_sensor == room_sensor else None
 
+    def current_offset(self, eid: str, room_sensor: str) -> TRVOffset | None:
+        """Return the offset currently in effect (active heating or setback)."""
+        record = self._readings.get(eid)
+        if record is None or record.room_sensor != room_sensor:
+            return None
+        return record.applied if record.applied is not None else record.setback_offset
+
     def forget(self, eid: str) -> None:
         self._readings.pop(eid, None)
 

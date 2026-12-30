@@ -218,3 +218,30 @@ async def test_dynamic_setback_uses_sensor_bias_without_boost_and_never_raises_a
     await ctrl.async_apply(mode, targets, current_temp=21.0, heat_source_plan=plan)
     assert all(value <= expected for value in _sent(hass)[before:])
     assert ctrl.dynamic_offset_setback_eids == {TRV}
+
+
+@pytest.mark.asyncio
+async def test_dynamic_offset_preserved_and_applied_during_compressor_hold():
+    hass = build_hass()
+    states = {TRV: _device(23.0, temperature=19.0), SENSOR: State(SENSOR, "20.0", last_reported=NOW)}
+    hass.states.get = states.get
+    tracker = TRVOffsetTracker(lambda: 1000.0, lambda: NOW)
+    room = make_room(thermostats=[TRV], climate_mode="heat_only")
+    room["temperature_sensor"] = SENSOR
+    room["devices"][0].update(setpoint_mode="dynamic_offset", setpoint_offset=-1.0)
+
+    def controller():
+        return MPCController(hass, room, model_manager=RoomModelManager(), trv_offsets=tracker)
+
+    await controller().async_apply(MODE_HEATING, TargetTemps(heat=21.0, cool=None), current_temp=20.0)
+    assert _sent(hass) == [24.0]
+    assert tracker.applied(TRV, SENSOR) == TRVOffset(3.0)
+
+    states[TRV] = _device(23.0, temperature=24.0)
+    held = controller()
+    await held.async_apply(
+        MODE_IDLE, TargetTemps(heat=19.0, cool=None), current_temp=21.0, compressor_forced_on={TRV}
+    )
+    assert held.dynamic_offset_active_eids == {TRV}
+    assert tracker.applied(TRV, SENSOR) == TRVOffset(3.0)
+    assert _sent(hass)[-1] == 22.0

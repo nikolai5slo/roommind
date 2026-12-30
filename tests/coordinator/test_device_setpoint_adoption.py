@@ -118,6 +118,53 @@ async def test_dynamic_offset_echo_is_ignored_and_manual_turn_uses_applied_offse
 
 
 @pytest.mark.asyncio
+async def test_dynamic_offset_manual_turn_during_setback_uses_setback_offset(hass, mock_config_entry):
+    room = {
+        **FOLLOW_ROOM,
+        "devices": [
+            {
+                "entity_id": TRV,
+                "type": "trv",
+                "setpoint_mode": "dynamic_offset",
+                "setpoint_offset": -1.0,
+                "idle_action": "setback",
+            }
+        ],
+    }
+    coordinator, store, clock = _setup(hass, mock_config_entry, room, {"control_mode": "bangbang"})
+
+    def report(room_temp, target, reading):
+        _devices(
+            hass,
+            **{
+                room["temperature_sensor"]: (str(room_temp), {}),
+                TRV: ("heat", {"temperature": target, "current_temperature": reading, "target_temp_step": 0.5}),
+            },
+        )
+        get = hass.states.get
+
+        def with_timestamp(eid):
+            state = get(eid)
+            if state is not None and eid in (room["temperature_sensor"], TRV):
+                state.last_reported = dt_util.utcnow()
+            return state
+
+        hass.states.get = with_timestamp
+
+    # Room is at comfort target (21 °C) so bangbang is idle and TRV holds setback at 21 + 2 = 23 °C.
+    report(21.0, 23.0, 23.0)
+    live = await _cycle(coordinator, clock)
+    assert live["mode"] == "idle"
+    assert coordinator._trv_offsets.applied(TRV, room["temperature_sensor"]) is None
+    assert coordinator._trv_offsets.current_offset(TRV, room["temperature_sensor"]).celsius == 2.0
+
+    # User turns dial up by 1.5 °C during setback -> room target adopted as 22.5 °C, not 25.5 °C.
+    report(21.0, 24.5, 23.0)
+    await _cycle(coordinator, clock)
+    assert store.async_update_room.await_args.args[1]["override_heat"] == 22.5
+
+
+@pytest.mark.asyncio
 async def test_off_by_default(hass, mock_config_entry):
     coordinator, store, clock = _setup(hass, mock_config_entry, SAMPLE_ROOM)
     _devices(hass, **{TRV: ("heat", {"temperature": 26.0})})
